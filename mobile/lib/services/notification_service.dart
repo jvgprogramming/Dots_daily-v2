@@ -225,6 +225,9 @@ class NotificationService {
     required int hour,
     required int minute,
     String? payload,
+    // True once today's dose is recorded: the first ring is tomorrow, so the
+    // alarm can't go off again today.
+    bool skipToday = false,
   }) async {
     await _ensureInitialized();
     final now = tz.TZDateTime.now(tz.local);
@@ -236,7 +239,7 @@ class NotificationService {
       hour,
       minute,
     );
-    if (!when.isAfter(now)) {
+    if (skipToday || !when.isAfter(now)) {
       when = when.add(const Duration(days: 1));
     }
 

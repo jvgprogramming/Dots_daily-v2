@@ -4,7 +4,8 @@
  * Monitoring Calendar — patient-centric treatment calendar.
  *
  * Month/week grid where each day shows medication adherence status
- * (taken / missed / late / not recorded) plus a marker when a daily
+ * (taken / awaiting review / needs attention / missed — the same rules as
+ * the patient's app) plus a marker when a daily
  * monitoring entry exists. Clicking a day opens the detail panel with
  * dose-level data and monitoring notes.
  */
@@ -31,36 +32,31 @@ import type {
   DoseLog,
 } from "@/lib/types";
 
-// ─── Adherence status derivation & colors ───
-type DayStatus = "taken" | "pending" | "late" | "missed" | "not_recorded" | "none";
+// ─── Day status & colors ───
+// The status comes from the API, classified exactly like the patient's app
+// (taken / review / attention / missed), so the two calendars always agree.
+export type DayStatus = AdherenceDay["status"];
 
 function dayStatus(day: AdherenceDay | undefined): DayStatus {
-  if (!day) return "none";
-  if (day.missed > 0) return "missed";
-  // Taken but not yet confirmed by a DOTS observer — the same state the
-  // patient's app shows as a "not verified" day.
-  if (day.pending > 0) return "pending";
-  if (day.late > 0) return "late";
-  if (day.taken > 0) return "taken";
-  return "not_recorded";
+  return day?.status ?? "none";
 }
 
 const STATUS_STYLES: Record<DayStatus, string> = {
   taken: "bg-success-bg text-success-text border-success/30 hover:border-success",
-  pending: "bg-info-bg text-info-text border-info/30 hover:border-info",
-  late: "bg-warning-bg text-warning-text border-warning/30 hover:border-warning",
+  review: "bg-info-bg text-info-text border-info/30 hover:border-info",
+  attention: "bg-warning-bg text-warning-text border-warning/40 hover:border-warning",
+  due: "bg-bg-card text-primary-700 border-primary-400 border-dashed hover:border-primary-500",
   missed: "bg-danger-bg text-danger-text border-danger/30 hover:border-danger",
-  not_recorded: "bg-bg-subtle text-text-tertiary border-border-light hover:border-border-strong",
   none: "bg-bg-card text-text-tertiary border-border-light/50",
 };
 
-const STATUS_LABELS: Record<DayStatus, string> = {
+export const STATUS_LABELS: Record<DayStatus, string> = {
   taken: "Taken",
-  pending: "Pending verification",
-  late: "Late",
+  review: "Awaiting nurse review",
+  attention: "Needs attention",
+  due: "Due today",
   missed: "Missed",
-  not_recorded: "Not recorded",
-  none: "No doses scheduled",
+  none: "No dose expected",
 };
 
 export interface MonitoringCalendarProps {
@@ -108,6 +104,13 @@ export function MonitoringCalendar({
     return list;
   }, [rangeStart, rangeEnd]);
 
+  // The grid's columns are Sun → Sat, so the first date must sit under its own
+  // weekday: pad with blank cells before it (e.g. Dec 1, 2026 is a Tuesday →
+  // two blanks), and after the last date to finish the week. A week view
+  // already starts on Sunday, so it gets no padding.
+  const leadingBlanks = days.length ? days[0].getDay() : 0;
+  const trailingBlanks = days.length ? 6 - days[days.length - 1].getDay() : 0;
+
   const todayISO = toISO(new Date());
 
   const start = plan?.start_date ?? null;
@@ -149,6 +152,9 @@ export function MonitoringCalendar({
 
       {/* ── Grid ── */}
       <div className={`grid grid-cols-7 ${view === "week" ? "min-h-[220px]" : ""}`}>
+        {Array.from({ length: leadingBlanks }, (_, i) => (
+          <div key={`lead-${i}`} className="m-1 min-h-[64px]" aria-hidden="true" />
+        ))}
         {days.map((date) => {
           const iso = toISO(date);
           const day = adherenceByDate.get(iso);
@@ -169,9 +175,10 @@ export function MonitoringCalendar({
               <span className={`text-xs font-semibold ${isToday ? "underline decoration-2 underline-offset-2" : ""}`}>
                 {date.getDate()}
               </span>
-              {day && (
+              {status !== "none" && (
                 <span className="block mt-0.5 text-[10px] leading-tight opacity-80">
-                  {day.taken + day.late}/{day.total_doses} doses
+                  {STATUS_LABELS[status]}
+                  {day && day.late > 0 && status !== "missed" ? " · late" : ""}
                 </span>
               )}
               {hasMonitoring && (
@@ -185,12 +192,15 @@ export function MonitoringCalendar({
             </button>
           );
         })}
+        {Array.from({ length: trailingBlanks }, (_, i) => (
+          <div key={`trail-${i}`} className="m-1 min-h-[64px]" aria-hidden="true" />
+        ))}
       </div>
 
       {/* ── Legend ── */}
       <div className="flex flex-wrap items-center gap-4 border-t border-border-light px-4 py-3">
         <span className="text-[12px] font-medium text-text-tertiary">Legend:</span>
-        {(["taken", "pending", "late", "missed", "not_recorded"] as const).map((s) => (
+        {(["taken", "review", "attention", "due", "missed"] as const).map((s) => (
           <span key={s} className="flex items-center gap-1.5 text-xs text-text-secondary">
             <span className={`h-3 w-3 rounded-[4px] border ${STATUS_STYLES[s]}`} />
             {STATUS_LABELS[s]}
@@ -511,7 +521,7 @@ export function DayDetailPanel({
               <StickyNote className="h-5 w-5 text-text-tertiary mb-2" />
               <p className="text-sm text-text-secondary font-medium">No notes</p>
               <p className="text-xs text-text-tertiary mt-1 max-w-[240px]">
-                No patient or admin notes for this date's medication record.
+                No patient or admin notes for this date&apos;s medication record.
               </p>
             </div>
           ))}

@@ -143,15 +143,6 @@ class VotSubmissionController extends BaseApiController
         return $this->respond($request, $submission, 'Submission rejected.');
     }
 
-    public function requestResubmission(ReviewVotSubmissionRequest $request, VotSubmission $submission): JsonResponse
-    {
-        $this->vot->requestResubmission($submission, $request->user(), $request->validated('reason'));
-
-        $this->audit($request, $submission, 'vot.resubmission_requested', 'Requested new proof for', ['reason' => $request->validated('reason')]);
-
-        return $this->respond($request, $submission, 'New proof requested from the patient.');
-    }
-
     private function respond(Request $request, VotSubmission $submission, string $message): JsonResponse
     {
         return $this->success(

@@ -6,7 +6,6 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../models/medication.dart';
 import '../providers/medications_provider.dart';
 import '../services/device_lock_service.dart';
-import '../services/notification_service.dart';
 import '../theme/app_theme.dart';
 import 'app_lock_page.dart';
 import 'vot/vot_instructions_page.dart';
@@ -29,11 +28,23 @@ class AlarmRingingPage extends StatefulWidget {
   });
 
   /// Convenience for pushing the ringing screen from anywhere.
+  ///
+  /// Once today's dose is recorded the alarm never rings again today: a
+  /// notification still in flight (scheduled before the dose was logged)
+  /// opens nothing, and returns null. The preview always opens.
   static Future<AlarmDismissAction?> open(
     BuildContext context,
     Alarm alarm, {
     bool preview = false,
-  }) {
+  }) async {
+    if (!preview && context.read<MedicationsProvider>().hasTakenToday) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          content: Text('Today’s dose is already recorded — no more alarms today.'),
+        ),
+      );
+      return null;
+    }
     return Navigator.of(context, rootNavigator: true).push(
       PageRouteBuilder(
         opaque: false,
@@ -81,6 +92,16 @@ class _AlarmRingingPageState extends State<AlarmRingingPage>
     _clock = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
+
+    // Safety net: the moment the alarm rings, a re-ring is booked for 5
+    // minutes later. Recording the dose cancels it; anything else — snooze,
+    // backing out of the camera, "later", walking away, the app being closed
+    // — leaves it in place, so the alarm comes back until the dose is taken.
+    if (!widget.preview) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) context.read<MedicationsProvider>().armDoseFollowUp();
+      });
+    }
   }
 
   @override
@@ -118,9 +139,14 @@ class _AlarmRingingPageState extends State<AlarmRingingPage>
       setState(() => _capturing = false);
 
       if (!submitted) {
+        // No video was sent: ring again 5 minutes from now.
+        await meds.armDoseFollowUp();
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Record yourself taking your dose to continue.'),
+            content: Text(
+              'No video was recorded — the alarm will ring again in 5 minutes.',
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -144,26 +170,13 @@ class _AlarmRingingPageState extends State<AlarmRingingPage>
     await _dismiss(AlarmDismissAction.taken);
   }
 
-  /// One-shot id for a snoozed alarm, kept separate from the daily reminder's
-  /// id so re-ringing in 5 minutes never cancels the standing daily schedule.
-  static const int _snoozeNotificationId = 0x5D2A80;
-
-  /// Rings again in 5 minutes, then closes. The dose can still be taken any
-  /// time today; this is just a short nudge for someone not ready right now.
+  /// Rings again in 5 minutes (from now), then closes. Snoozing again from
+  /// that ring pushes it another 5 minutes, until the dose is recorded.
+  /// Scheduling failures are swallowed inside the provider, so the patient is
+  /// never trapped on the ringing screen.
   Future<void> _snooze() async {
     if (!widget.preview) {
-      try {
-        await NotificationService().scheduleNotification(
-          id: _snoozeNotificationId,
-          title: '⏰ Time for your daily dose',
-          body: 'Take your medicine on an empty stomach, before eating anything.',
-          scheduledDate: DateTime.now().add(const Duration(minutes: 5)),
-          payload: 'alarm:${MedicationsProvider.reminderId}',
-        );
-      } catch (_) {
-        // If scheduling fails the daily reminder still stands; don't trap the
-        // patient on the ringing screen over it.
-      }
+      await context.read<MedicationsProvider>().armDoseFollowUp();
     }
     await _dismiss(AlarmDismissAction.snoozed);
   }
@@ -506,8 +519,9 @@ class _AlarmRingingPageState extends State<AlarmRingingPage>
                         ),
                         const SizedBox(height: 6),
 
-                        // Not ready now? The dose can still be taken any time
-                        // today from the home screen — so never trap the alarm.
+                        // Not ready now? Closes the alarm; the follow-up booked
+                        // when it rang brings it back in 5 minutes until the
+                        // dose is recorded (it can also be taken from Home).
                         TextButton(
                           onPressed: _capturing
                               ? null
@@ -516,7 +530,7 @@ class _AlarmRingingPageState extends State<AlarmRingingPage>
                             foregroundColor: Colors.white.withValues(alpha: 0.7),
                           ),
                           child: const Text(
-                            "I'll take it later today",
+                            'Not now — ring again in 5 minutes',
                             style: TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w500,

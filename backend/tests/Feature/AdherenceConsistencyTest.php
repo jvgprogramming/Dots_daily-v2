@@ -29,7 +29,7 @@ class AdherenceConsistencyTest extends TestCase
 
     public function test_days_never_logged_count_against_adherence(): void
     {
-        // Ten expected days, only the first five ever logged.
+        // Ten expected days so far, only the first five ever logged.
         [$patient] = $this->patientWithHistory(takenDays: 5);
         Sanctum::actingAs($this->admin());
 
@@ -37,10 +37,19 @@ class AdherenceConsistencyTest extends TestCase
 
         // assertEquals, not assertSame: PHP's JSON encoder drops the fraction on a
         // whole number (50.0 serialises as 50), which is fine for display.
-        $this->assertEquals(self::PLAN_DAYS, $summary['scheduled_days']);
+        // To date — the basis for the risk banner. Today has nothing recorded
+        // yet, so it is "due", not missed: 9 days are judged, 5 of them taken.
+        $this->assertEquals(self::PLAN_DAYS - 1, $summary['to_date_expected']);
+        $this->assertEquals(5, $summary['to_date_taken']);
+        $this->assertEquals(55.6, $summary['to_date_rate']);
+        // The four silent past days are missed, like the app; today is due.
+        $this->assertEquals(4, $summary['not_recorded_days']);
+        $this->assertEquals(4, $summary['range_missed_days']);
+        $this->assertEquals(55.6, $summary['range_rate']);
+        $this->assertTrue($summary['today_due']);
+        // The headline is the full course: 5 taken of the whole scheduled course.
         $this->assertEquals(5, $summary['days_taken']);
-        $this->assertEquals(5, $summary['not_recorded_days']);
-        $this->assertEquals(50.0, $summary['adherence_rate']);
+        $this->assertGreaterThan(self::PLAN_DAYS, $summary['scheduled_days']);
     }
 
     public function test_a_patient_who_never_logs_reads_zero_not_one_hundred(): void
@@ -48,22 +57,25 @@ class AdherenceConsistencyTest extends TestCase
         [$patient] = $this->patientWithHistory(takenDays: 0);
         Sanctum::actingAs($this->admin());
 
-        $this->assertEquals(
-            0.0,
-            $this->getJson($this->monitoringUrl($patient))->assertOk()->json('data.summary.adherence_rate'),
-        );
+        $summary = $this->getJson($this->monitoringUrl($patient))->assertOk()->json('data.summary');
+        $this->assertEquals(0.0, $summary['adherence_rate']);
+        $this->assertEquals(0.0, $summary['to_date_rate']);
     }
 
-    public function test_the_monitoring_calendar_and_the_reports_agree_within_the_window(): void
+    public function test_the_monitoring_calendar_and_the_reports_agree(): void
     {
         [$patient] = $this->patientWithHistory(takenDays: 6);
         Sanctum::actingAs($this->admin());
 
         $monitoring = $this->getJson($this->monitoringUrl($patient))->json('data.summary');
+        $reports = $this->getJson($this->reportsUrl($patient))->json('data.overview');
 
-        $this->assertEquals(60.0, $monitoring['adherence_rate']);
-        $this->assertEquals(6, $monitoring['days_taken']);
-        $this->assertEquals(self::PLAN_DAYS, $monitoring['scheduled_days']);
+        // The headline figure is the same full-course number everywhere.
+        $this->assertEquals($reports['adherence_rate'], $monitoring['adherence_rate']);
+        $this->assertEquals($reports['days_taken'], $monitoring['days_taken']);
+        $this->assertEquals($reports['scheduled_days'], $monitoring['scheduled_days']);
+        // And over the days already judged (today is still due), 6 of 9.
+        $this->assertEquals(66.7, $monitoring['to_date_rate']);
     }
 
     /**
@@ -105,8 +117,36 @@ class AdherenceConsistencyTest extends TestCase
 
         $summary = $this->getJson($this->monitoringUrl($patient))->assertOk()->json('data.summary');
 
-        $this->assertEquals(50.0, $summary['adherence_rate']);
+        // Today carries an explicit `missed` record, so it is judged, not due.
+        $this->assertFalse($summary['today_due']);
+
+        $this->assertEquals(50.0, $summary['to_date_rate']);
+        $this->assertEquals(5, $summary['range_missed_days']);
         $this->assertEquals(5, $summary['days_taken']);
+    }
+
+    /**
+     * Each calendar cell is classified like the patient's app: a silent day in
+     * the treatment window is missed, a taken day is taken, and a VOT dose the
+     * nurse could not verify needs attention.
+     */
+    public function test_calendar_days_are_classified_like_the_app(): void
+    {
+        [$patient] = $this->patientWithHistory(takenDays: 2);
+        MedicationLog::where('patient_id', $patient->id)->oldest('scheduled_date')->first()
+            ->update(['verification_status' => 'rejected']);
+        Sanctum::actingAs($this->admin());
+
+        $days = collect($this->getJson($this->monitoringUrl($patient))->json('data.adherence_by_date'))
+            ->keyBy('date');
+
+        $start = now()->subDays(self::PLAN_DAYS - 1);
+        $this->assertCount(self::PLAN_DAYS, $days, 'every day in range has a cell');
+        $this->assertSame('attention', $days[$start->toDateString()]['status']);
+        $this->assertSame('taken', $days[$start->copy()->addDay()->toDateString()]['status']);
+        $this->assertSame('missed', $days[$start->copy()->addDays(2)->toDateString()]['status']);
+        // Today, with nothing recorded yet, is due — not missed.
+        $this->assertSame('due', $days[now()->toDateString()]['status']);
     }
 
     /**

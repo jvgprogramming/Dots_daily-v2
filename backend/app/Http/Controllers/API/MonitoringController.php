@@ -109,34 +109,86 @@ class MonitoringController extends BaseApiController
             ->map(fn (MedicationLog $log) => $this->formatDoseLog($log))
             ->values();
 
-        // ── Adherence grouped by date ──
-        $adherenceByDate = $logs
-            ->groupBy(fn (MedicationLog $log) => $log->scheduled_date->toDateString())
-            ->map(function ($dateLogs, $date) use ($monitoringByDate) {
-                /** @var Collection<int, MedicationLog> $dateLogs */
-                return [
-                    'date' => $date,
-                    'total_doses' => $dateLogs->count(),
-                    'taken' => $dateLogs->where('status', 'taken')->count(),
-                    'missed' => $dateLogs->where('status', 'missed')->count(),
-                    'late' => $dateLogs->where('status', 'late')->count(),
-                    // Doses taken but not yet confirmed by a DOTS observer. This is
-                    // the same "not verified" state the patient's app shows as a
-                    // pending day, so both calendars can agree.
-                    'pending' => $dateLogs
-                        ->whereIn('status', ['taken', 'late'])
-                        ->whereNull('observed_by')
-                        ->count(),
-                    'verified' => $dateLogs
-                        ->whereIn('status', ['taken', 'late'])
-                        ->whereNotNull('observed_by')
-                        ->count(),
-                    'daily_monitoring_recorded' => $monitoringByDate->has($date),
-                ];
-            })
-            ->values();
+        // ── Calendar days: one entry for EVERY day in range ──
+        // Classified exactly like the patient's app (MedicationsProvider /
+        // calendar_page.dart), so the two calendars always agree:
+        //   taken     — a dose was taken (late still counts as taken)
+        //   review    — taken, VOT video waiting for the nurse (counts)
+        //   attention — taken but held out: flagged by a nurse, or a VOT dose
+        //               the nurse could not verify / whose video never arrived
+        //   due       — today, nothing recorded yet: the patient still has the
+        //               rest of the day, so it is neither missed nor counted
+        //   missed    — a past treatment day with no dose taken (or today, once
+        //               the clinic has recorded it as missed)
+        //   none      — before the plan started, after it ended, or in the future
+        $today = CarbonImmutable::today();
+        $planStart = $plan?->start_date ? CarbonImmutable::parse($plan->start_date)->startOfDay() : null;
+        $planEnd = $plan
+            ? ($plan->actual_end_date ?? $plan->expected_end_date)
+            : null;
+        $planEnd = $planEnd ? CarbonImmutable::parse($planEnd)->startOfDay() : null;
+        $todayInPlan = $planStart && $today->gte($planStart) && (! $planEnd || $today->lte($planEnd));
+        // Today is still open while nothing at all is recorded for it.
+        $todayOpen = $todayInPlan && ! MedicationLog::query()
+            ->where('patient_id', $patient->id)
+            ->whereDate('scheduled_date', $today->toDateString())
+            ->exists();
+        // The last day a dose is already expected: today once it has a record,
+        // else yesterday — capped by the plan's end. Same rule as the app.
+        $expectedUntil = $todayOpen ? $today->subDay() : $today;
+        if ($planEnd && $planEnd->lt($expectedUntil)) {
+            $expectedUntil = $planEnd;
+        }
 
-        // ── Range summary ──
+        $logsByDate = $logs->groupBy(fn (MedicationLog $log) => $log->scheduled_date->toDateString());
+
+        $adherenceByDate = collect();
+        for ($day = $from->startOfDay(); $day->lte($to); $day = $day->addDay()) {
+            $date = $day->toDateString();
+            /** @var Collection<int, MedicationLog> $dateLogs */
+            $dateLogs = $logsByDate->get($date, collect());
+            $doses = $dateLogs->where('status', '!=', 'missed');
+
+            $held = $doses->contains(fn (MedicationLog $l) => $l->flagged_at !== null
+                || in_array($l->verification_status, MedicationLog::HELD_VERIFICATION_STATUSES, true));
+            $inReview = $doses->contains(fn (MedicationLog $l) => $l->verification_status === 'pending');
+            $isMissedDay = $doses->isEmpty() && (
+                $dateLogs->isNotEmpty() // recorded `missed` by the clinic/scheduler
+                || ($planStart && $day->gte($planStart) && $day->lte($expectedUntil))
+            );
+
+            $status = match (true) {
+                $doses->isNotEmpty() && $held => 'attention',
+                $doses->isNotEmpty() && $inReview => 'review',
+                $doses->isNotEmpty() => 'taken',
+                $todayOpen && $day->equalTo($today) => 'due',
+                $isMissedDay => 'missed',
+                default => 'none',
+            };
+
+            $adherenceByDate->push([
+                'date' => $date,
+                'status' => $status,
+                'total_doses' => $dateLogs->count(),
+                'taken' => $dateLogs->where('status', 'taken')->count(),
+                'missed' => $dateLogs->where('status', 'missed')->count(),
+                'late' => $dateLogs->where('status', 'late')->count(),
+                // Taken doses confirmed / not yet confirmed by a DOTS observer.
+                'pending' => $doses->whereNull('observed_by')->count(),
+                'verified' => $doses->whereNotNull('observed_by')->count(),
+                'daily_monitoring_recorded' => $monitoringByDate->has($date),
+            ]);
+        }
+
+        // ── Range breakdown (the visible month/week) ──
+        // Same arithmetic as the app's month summary: logged days, held days,
+        // and missed = scheduled days to date with no dose.
+        $rangeCounts = $adherenceByDate->countBy('status');
+        $rangeTaken = ($rangeCounts['taken'] ?? 0) + ($rangeCounts['review'] ?? 0);
+        $rangeAttention = $rangeCounts['attention'] ?? 0;
+        $rangeMissed = $rangeCounts['missed'] ?? 0;
+
+        // ── Dose-row totals in range (kept for the detail views) ──
         $totalDoses = $logs->count();
         $takenCount = $logs->where('status', 'taken')->count();
         $missedCount = $logs->where('status', 'missed')->count();
@@ -145,43 +197,57 @@ class MonitoringController extends BaseApiController
             ->whereIn('status', ['taken', 'late'])
             ->whereNull('observed_by')
             ->count();
-        // ── Adherence = days taken ÷ days expected (plan-aware) ──
-        // A day the patient never logged is expected-but-not-taken, exactly like
-        // a day recorded `missed`, so a patient cannot score well by going quiet.
-        $loggedSets = Adherence::loggedDaySets([$patient->id], $from, $to);
-        $expectedSets = Adherence::expectedDaySets([$patient->id], $from, $to, $loggedSets);
-        $daySummary = Adherence::summarize($expectedSets, $loggedSets);
-        $adherenceRate = $daySummary['rate'];
-        $scheduledDays = $daySummary['expected'];
-        $daysTaken = $daySummary['taken'];
-        $notRecordedDays = max(0, $scheduledDays - count($loggedSets[$patient->id] ?? []));
+
+        // ── Headline adherence: the full scheduled course ──
+        // Identical to the figure the patient's app, the admin dashboard and
+        // the reports show (plan start → scheduled end, days ÷ days).
+        $course = Adherence::planWindowSummary([$patient->id])['summary'];
+        $adherenceRate = $course['rate'];
+        $scheduledDays = $course['expected'];
+        $daysTaken = $course['taken'];
+
+        // ── Adherence to date (plan start → today), for risk ──
+        // The course figure counts days still ahead, so early in treatment it
+        // is low by design; risk is judged on the days that have happened.
+        // A still-open today (due) is not held against the patient yet.
+        $toDate = ['expected' => 0, 'taken' => 0, 'rate' => null];
+        if ($planStart && $planStart->lte($expectedUntil)) {
+            $loggedToDate = Adherence::loggedDaySets([$patient->id], $planStart, $expectedUntil);
+            $toDate = Adherence::summarize(
+                Adherence::expectedDaySets([$patient->id], $planStart, $expectedUntil, $loggedToDate),
+                $loggedToDate,
+            );
+        }
+        $notRecordedDays = $rangeMissed;
 
         // ── Treatment progress + risk indicators ──
-        $today = CarbonImmutable::today();
+        // Counted like the app: both ends inclusive, today is day N.
         $progress = null;
         if ($plan) {
-            $start = CarbonImmutable::parse($plan->start_date);
-            $expectedEnd = CarbonImmutable::parse($plan->expected_end_date);
+            $start = CarbonImmutable::parse($plan->start_date)->startOfDay();
+            $expectedEnd = CarbonImmutable::parse($plan->expected_end_date)->startOfDay();
             $actualEnd = $plan->actual_end_date ? CarbonImmutable::parse($plan->actual_end_date) : null;
 
-            $totalDays = max(1, (int) $start->diffInDays($expectedEnd));
-            $elapsed = $today->lt($start) ? 0 : min($totalDays, (int) $start->diffInDays($today));
-            $progressPct = $plan->status === 'completed' ? 100 : (int) floor(($elapsed / $totalDays) * 100);
-            $daysRemaining = $plan->status === 'completed' ? 0 : max(0, (int) $expectedEnd->diffInDays($today));
+            // Carbon 3 diffs are signed: always measure earlier → later.
+            $totalDays = max(1, (int) $start->diffInDays($expectedEnd) + 1);
+            $elapsed = $today->lt($start) ? 0 : min($totalDays, (int) $start->diffInDays($today) + 1);
+            $progressPct = $plan->status === 'completed' ? 100 : intdiv($elapsed * 100, $totalDays);
+            $daysRemaining = $plan->status === 'completed' ? 0 : max(0, (int) $today->diffInDays($expectedEnd));
 
             // Risk flags — most severe first (bands from Settings → Clinical rules)
             $highBelow = AppSettings::int('clinical.risk_high_below', 80);
             $watchBelow = AppSettings::int('clinical.risk_watch_below', 90);
+            $riskRate = $toDate['rate'];
             $risk = 'on_track';
             if ($plan->status === 'discontinued') {
                 $risk = 'discontinued';
             } elseif ($plan->status === 'interrupted') {
                 $risk = 'interrupted';
-            } elseif ($plan->status === 'active' && $expectedEnd->isPast() && $actualEnd === null) {
+            } elseif ($plan->status === 'active' && $expectedEnd->lt($today) && $actualEnd === null) {
                 $risk = 'overdue';
-            } elseif ($plan->status === 'active' && $adherenceRate !== null && $adherenceRate < $highBelow) {
+            } elseif ($plan->status === 'active' && $riskRate !== null && $riskRate < $highBelow) {
                 $risk = 'high_risk';
-            } elseif ($plan->status === 'active' && $adherenceRate !== null && $adherenceRate < $watchBelow) {
+            } elseif ($plan->status === 'active' && $riskRate !== null && $riskRate < $watchBelow) {
                 $risk = 'watch';
             }
 
@@ -258,11 +324,23 @@ class MonitoringController extends BaseApiController
                 'recorded_by' => $s->recorded_by,
             ])->values(),
             'summary' => [
+                // Full scheduled course — the same figure as the patient's app.
                 'adherence_rate' => $adherenceRate,
                 // Days a dose was expected vs actually taken — the numbers behind
                 // the rate, so the admin never has to guess at the denominator.
                 'scheduled_days' => $scheduledDays,
                 'days_taken' => $daysTaken,
+                // Plan start → today: the basis for the risk banner.
+                'to_date_rate' => $toDate['rate'],
+                'to_date_expected' => $toDate['expected'],
+                'to_date_taken' => $toDate['taken'],
+                // The visible range, counted like the app's month summary.
+                'range_taken_days' => $rangeTaken,
+                'range_attention_days' => $rangeAttention,
+                'range_missed_days' => $rangeMissed,
+                'range_review_days' => $rangeCounts['review'] ?? 0,
+                'today_due' => ($rangeCounts['due'] ?? 0) > 0,
+                'range_rate' => Adherence::rate($rangeTaken + $rangeAttention, $rangeTaken + $rangeAttention + $rangeMissed),
                 'total_doses' => $totalDoses,
                 'taken' => $takenCount,
                 'missed' => $missedCount,

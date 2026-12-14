@@ -32,6 +32,7 @@ import { Table } from "@/components/ui/table";
 import { Modal } from "@/components/ui/modal";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PagedListFooter, usePagedList } from "@/components/ui/paged-list";
 import { VotSection } from "@/components/features/reports/vot/VotSection";
 import { VotDoseBadge } from "@/components/features/reports/vot/VotStatusBadge";
 import {
@@ -70,6 +71,9 @@ import type {
   ReportMedicationLog,
   ReportsData,
 } from "@/lib/types";
+
+/** Rows per page for the Adherence tab's lists. */
+const REPORT_PAGE_SIZE = 5;
 
 const SELECT_CLASSES =
   "flex h-10 w-full rounded-[10px] border border-border-default bg-bg-card px-3 py-2 text-sm text-text-primary transition-all duration-200 hover:border-border-strong focus:outline-none focus:ring-2 focus:ring-primary-400/25 focus:border-primary-500";
@@ -424,6 +428,14 @@ export default function ReportsPage() {
     if (adherenceFilter === "all" || adherenceFilter === "unrecorded") return recentLogs;
     return recentLogs.filter((l) => l.status === adherenceFilter);
   }, [recentLogs, adherenceFilter]);
+
+  // ── Pagination (client-side; the report endpoint returns bounded lists) ──
+  // Any filter change sends every list back to its first page.
+  const filterKey = `${from}|${to}|${patientId}|${adherenceFilter}`;
+  const patientPager = usePagedList(filteredPatientRows, REPORT_PAGE_SIZE, filterKey);
+  const logsPager = usePagedList(filteredRecentLogs, REPORT_PAGE_SIZE, filterKey);
+  const proofPager = usePagedList(proofUploads, REPORT_PAGE_SIZE, filterKey);
+  const reschedulePager = usePagedList(rescheduledFollowUps, REPORT_PAGE_SIZE, filterKey);
 
   const pct = (v: number | null | undefined) => Math.max(0, Math.min(100, v ?? 0));
   const fmtPct = (v: number | null | undefined) =>
@@ -807,7 +819,7 @@ export default function ReportsPage() {
                   cell: (p) => fmtDate(p.last_dose_date),
                 },
               ]}
-              data={filteredPatientRows}
+              data={patientPager.pageItems}
               keyExtractor={(p) => p.id}
               emptyMessage={
                 adherenceFilter === "all"
@@ -816,6 +828,7 @@ export default function ReportsPage() {
               }
             />
           )}
+          {!loading && <PagedListFooter pager={patientPager} />}
         </CardContent>
       </Card>
 
@@ -942,7 +955,7 @@ export default function ReportsPage() {
                     ),
                 },
               ]}
-              data={filteredRecentLogs}
+              data={logsPager.pageItems}
               keyExtractor={(l) => l.id}
               emptyMessage={
                 adherenceFilter === "unrecorded"
@@ -953,6 +966,7 @@ export default function ReportsPage() {
               }
             />
           )}
+          {!loading && <PagedListFooter pager={logsPager} />}
         </CardContent>
       </Card>
 
@@ -973,8 +987,8 @@ export default function ReportsPage() {
         </CardHeader>
         <CardContent>
           {loading ? (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-              {Array.from({ length: 6 }).map((_, i) => (
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+              {Array.from({ length: REPORT_PAGE_SIZE }).map((_, i) => (
                 <Skeleton key={i} className="h-36 w-full" />
               ))}
             </div>
@@ -985,8 +999,9 @@ export default function ReportsPage() {
               description="Dose confirmations that include a proof photo will be shown here."
             />
           ) : (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-              {proofUploads.map((log) => (
+            <>
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+              {proofPager.pageItems.map((log) => (
                 <button
                   key={log.id}
                   onClick={() => setPreviewLog(log)}
@@ -1031,6 +1046,8 @@ export default function ReportsPage() {
                 </button>
               ))}
             </div>
+            <PagedListFooter pager={proofPager} />
+            </>
           )}
         </CardContent>
       </Card>
@@ -1110,9 +1127,12 @@ export default function ReportsPage() {
                   cell: (r) => r.rescheduled_by_name ?? "—",
                 },
               ]}
-              data={rescheduledFollowUps}
+              data={reschedulePager.pageItems}
               keyExtractor={(r) => r.id}
             />
+          )}
+          {!loading && rescheduledFollowUps.length > 0 && (
+            <PagedListFooter pager={reschedulePager} />
           )}
         </CardContent>
       </Card>

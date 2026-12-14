@@ -4,8 +4,19 @@ import '../models/medication.dart';
 import '../providers/medications_provider.dart';
 import '../providers/auth_provider.dart';
 import '../theme/app_theme.dart';
+import '../utils/adherence_series.dart';
+import '../widgets/charts/activity_bars.dart';
+import '../widgets/charts/chart_card.dart';
+import '../widgets/charts/progress_ring.dart';
+import '../widgets/charts/sparkline.dart';
+import '../widgets/layout/responsive.dart';
 import '../widgets/motion.dart';
+import '../widgets/ui/buttons.dart';
+import '../widgets/ui/editorial.dart';
+import '../widgets/ui/morph.dart';
+import '../widgets/ui/surfaces.dart';
 import 'alarm_ringing_page.dart';
+import 'metric_detail_page.dart';
 import 'vot/vot_instructions_page.dart';
 
 /// `February 16, 2026`-style date for the follow-up card.
@@ -17,8 +28,14 @@ String _formatFollowUpDate(DateTime date) {
   return '${months[date.month - 1]} ${date.day}, ${date.year}';
 }
 
-/// White at [alpha] — the translucent "glass" used on the green hero.
-Color _glass(double alpha) => Colors.white.withValues(alpha: alpha);
+// Shared-element tags: a tile and its detail screen.
+const _tagCourse = 'metric-course';
+const _tagStreak = 'metric-streak';
+const _tagAdherence = 'metric-adherence';
+const _tagFollowUp = 'metric-followup';
+
+/// Avatar → profile morph.
+const profileAvatarTag = 'profile-avatar';
 
 class DashboardPage extends StatefulWidget {
   final ValueChanged<String>? onViewChange;
@@ -37,11 +54,20 @@ class _DashboardPageState extends State<DashboardPage> {
   /// slides in from the matching side.
   int _monthDirection = 0;
 
+  /// Drives the hero's parallax.
+  final ScrollController _scroll = ScrollController();
+
   @override
   void initState() {
     super.initState();
     final now = DateTime.now();
     _month = DateTime(now.year, now.month);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
   }
 
   bool get _canGoForward {
@@ -57,12 +83,9 @@ class _DashboardPageState extends State<DashboardPage> {
     });
   }
 
-  BoxDecoration _cardDecoration(AppPalette p) => BoxDecoration(
-        color: p.card,
-        borderRadius: BorderRadius.circular(AppRadius.xl),
-        border: Border.all(color: p.borderLight),
-        boxShadow: p.cardShadow,
-      );
+  void _openDetail(Widget page) {
+    Navigator.of(context).push(morphRoute(context, (_) => page));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -79,403 +102,435 @@ class _DashboardPageState extends State<DashboardPage> {
     return RefreshIndicator(
       color: p.primary,
       backgroundColor: p.card,
+      edgeOffset: MediaQuery.paddingOf(context).top,
       onRefresh: () => meds.refresh(),
-      child: ListView(
+      child: PageScroll(
+        controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.zero,
         children: [
-          _buildHeroSection(context, p, user?.fullName ?? '', today, meds),
-          const SizedBox(height: 12),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                FadeSlideIn(index: 2, child: _buildTodayDoseCard(context, p, meds)),
-                if (meds.canLogDoses) const SizedBox(height: 16),
-                FadeSlideIn(index: 3, child: _buildNextDoseCard(context, p, meds)),
-                const SizedBox(height: 16),
-                if (meds.isVotEnrolled) ...[
-                  FadeSlideIn(index: 3, child: _buildVotCard(context, p, meds)),
-                  const SizedBox(height: 16),
-                ],
-                FadeSlideIn(index: 4, child: _buildTreatmentCalendar(p, meds)),
-                const SizedBox(height: 16),
-                FadeSlideIn(index: 5, child: _buildTodayDoses(p, todayAlarms)),
-                const SizedBox(height: 32),
-              ],
+          _buildTopBar(p, meds, user?.initials ?? ''),
+          const SizedBox(height: AppSpace.md + 2),
+          _buildTitle(p, user?.firstName ?? '', today),
+          const SizedBox(height: AppSpace.xs),
+          _buildHero(context, p, meds),
+          const SizedBox(height: AppSpace.md),
+          FadeSlideIn(
+            index: 3,
+            child: _buildSummaryPanel(
+              context,
+              p,
+              meds,
+              user?.initials ?? '',
+              user?.firstName ?? '',
             ),
           ),
+          if (meds.isVotEnrolled) ...[
+            const SizedBox(height: AppSpace.md),
+            FadeSlideIn(index: 4, child: _buildVotCard(context, p, meds)),
+          ],
+          const SizedBox(height: AppSpace.md),
+          FadeSlideIn(index: 4, child: _buildFollowUpCard(p, meds)),
+          const SizedBox(height: AppSpace.md),
+          FadeSlideIn(index: 5, child: _buildActivityChart(p, meds)),
+          const SizedBox(height: AppSpace.md),
+          FadeSlideIn(index: 6, child: _buildTreatmentCalendar(p, meds)),
+          if (todayAlarms.isNotEmpty) ...[
+            const SizedBox(height: AppSpace.md),
+            FadeSlideIn(index: 7, child: _buildTodayDoses(p, todayAlarms)),
+          ],
         ],
       ),
     );
   }
 
-  // ---------- Hero ----------
+  // ---------- Header ----------
 
-  Widget _buildHeroSection(
-    BuildContext context,
-    AppPalette p,
-    String userName,
-    String today,
-    MedicationsProvider meds,
-  ) {
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: p.heroGradient,
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-      ),
-      child: Stack(
+  Widget _buildTopBar(AppPalette p, MedicationsProvider meds, String initials) {
+    final needsSync = meds.syncError != null || meds.unsyncedCount > 0;
+    return FadeSlideIn(
+      offset: 8,
+      child: Row(
         children: [
-          const Positioned(top: -30, right: -20, child: _HeroCircle(size: 140)),
-          const Positioned(top: 90, left: -40, child: _HeroCircle(size: 110)),
-          const Positioned(bottom: 70, right: 50, child: _HeroCircle(size: 50)),
-
-          Padding(
-            // Top inset keeps the avatar row clear of the status bar / notch.
-            padding: EdgeInsets.fromLTRB(
-              16,
-              MediaQuery.of(context).padding.top + 16,
-              16,
-              40,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                FadeSlideIn(child: _buildWelcomeRow(p, userName, today)),
-                const SizedBox(height: 18),
-                FadeSlideIn(index: 1, child: _buildStatusCard(meds)),
-                const SizedBox(height: 12),
-                FadeSlideIn(index: 2, child: _buildFollowUpCard(meds)),
-              ],
-            ),
-          ),
-
-          // Curved bottom
-          Positioned(
-            bottom: 0,
-            left: 0,
-            right: 0,
-            child: ClipRRect(
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(20),
-                topRight: Radius.circular(20),
-              ),
-              child: Container(
-                height: 20,
-                color: p.background,
-                child: CustomPaint(painter: _CurvePainter(p.background)),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildWelcomeRow(AppPalette p, String userName, String today) {
-    final initial = userName.trim().isNotEmpty
-        ? userName.trim()[0].toUpperCase()
-        : null;
-
-    return Row(
-      children: [
-        Container(
-          width: 52,
-          height: 52,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            shape: BoxShape.circle,
-            border: Border.all(color: _glass(0.35), width: 3),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.18),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          alignment: Alignment.center,
-          child: initial != null
-              ? Text(
-                  initial,
-                  style: TextStyle(
-                    color: AppPalette.light.brandAction,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                  ),
-                )
-              : Icon(Icons.person, color: AppPalette.light.brandAction),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Welcome back,',
-                style: TextStyle(color: _glass(0.75), fontSize: 13),
-              ),
-              Text(
-                userName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.3,
-                ),
-              ),
-              Text(
-                today,
-                style: TextStyle(color: _glass(0.7), fontSize: 12),
-              ),
-            ],
-          ),
-        ),
-        PressableScale(
-          pressedScale: 0.9,
-          child: Material(
-            color: _glass(0.16),
-            shape: const CircleBorder(),
-            child: InkWell(
-              customBorder: const CircleBorder(),
+          Semantics(
+            button: true,
+            label: 'Profile',
+            child: GestureDetector(
               onTap: () => widget.onViewChange?.call('profile'),
-              child: const SizedBox(
-                width: 42,
-                height: 42,
-                child: Icon(Icons.settings_rounded, color: Colors.white, size: 20),
+              child: AvatarCircle(
+                initials: initials,
+                size: 48,
+                heroTag: profileAvatarTag,
               ),
             ),
           ),
+          const Spacer(),
+          CircleIconButton(
+            icon: Icons.sync_rounded,
+            tooltip: needsSync ? 'Sync now — not everything is synced' : 'Sync now',
+            badge: needsSync,
+            onPressed: meds.isSyncing ? null : () => meds.refresh(),
+          ),
+          const SizedBox(width: 10),
+          CircleIconButton(
+            icon: Icons.settings_rounded,
+            tooltip: 'Settings',
+            onPressed: () => widget.onViewChange?.call('profile'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTitle(AppPalette p, String firstName, String today) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        FadeSlideIn(
+          offset: 8,
+          child: Text(
+            firstName.isEmpty ? 'Welcome back' : 'Welcome back, $firstName',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: p.textSecondary,
+            ),
+          ),
+        ),
+        const SizedBox(height: 2),
+        const EditorialTitle(
+          light: 'Treatment',
+          bold: 'Status',
+          icon: Icons.monitor_heart_rounded,
+        ),
+        const SizedBox(height: 6),
+        FadeSlideIn(
+          delay: const Duration(milliseconds: 260),
+          offset: 6,
+          child: Eyebrow(today.toUpperCase()),
         ),
       ],
     );
   }
 
-  Widget _buildStatusCard(MedicationsProvider meds) {
+  // ---------- Hero: course ring with floating glass cards ----------
+
+  Widget _buildHero(BuildContext context, AppPalette p, MedicationsProvider meds) {
     final daysLabel = meds.totalScheduledDays != null
         ? '${meds.treatmentDays} of ${meds.totalScheduledDays} days taken'
         : '${meds.treatmentDays} days taken';
-    final progress = (meds.treatmentDays / 180).clamp(0.0, 1.0);
+    final weekly = weeklyAdherence(meds);
 
-    return _GlassCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const _HeroLabel(icon: Icons.shield_rounded, text: 'TREATMENT STATUS'),
-          const SizedBox(height: 12),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final percent = AnimatedCount(
-                value: meds.progressPercentage,
-                suffix: '%',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 38,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -1,
-                  height: 1.05,
-                ),
-              );
-              final days = Text(
-                daysLabel,
-                style: TextStyle(color: _glass(0.8), fontSize: 12),
-              );
-              final streak = _StreakChip(days: meds.currentStreak);
+    return RevealOnView(
+      builder: (context, visible) => LayoutBuilder(
+        builder: (context, c) {
+          final w = c.maxWidth;
+          final ring = (w * 0.62).clamp(180.0, 250.0);
+          final height = ring + 64;
+          final cardW = (w * 0.4).clamp(124.0, 168.0);
 
-              if (constraints.maxWidth < 300) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [percent, days, const SizedBox(height: 8), streak],
-                );
-              }
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [percent, days],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  streak,
-                ],
+          // Parallax: layers drift at different speeds as the page scrolls.
+          Widget drift(double factor, Widget child) => AnimatedBuilder(
+                animation: _scroll,
+                child: child,
+                builder: (context, child) {
+                  final off = _scroll.hasClients
+                      ? _scroll.offset.clamp(0.0, 400.0)
+                      : 0.0;
+                  return Transform.translate(
+                    offset: Offset(0, -off * factor),
+                    child: child,
+                  );
+                },
               );
-            },
-          ),
-          const SizedBox(height: 14),
-          // Progress bar that fills from empty when the screen opens.
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: Container(
-              height: 8,
-              color: _glass(0.18),
-              child: TweenAnimationBuilder<double>(
-                tween: Tween(begin: 0, end: progress),
-                duration: Motion.reduced(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 1100),
-                curve: Motion.emphasized,
-                builder: (context, value, _) => FractionallySizedBox(
-                  alignment: Alignment.centerLeft,
-                  widthFactor: value,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFFA7E2BE), Colors.white],
+
+          return Column(
+            children: [
+              SizedBox(
+                height: height,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    // Halo + course ring + sphere.
+                    Positioned(
+                      left: (w - ring) / 2,
+                      top: 24,
+                      child: drift(
+                        0.04,
+                        _CourseOrb(
+                          size: ring,
+                          percent: meds.progressPercentage,
+                          run: visible,
+                          onTap: () => _openCourseDetail(daysLabel),
+                        ),
                       ),
-                      borderRadius: BorderRadius.circular(6),
                     ),
-                  ),
+                    // Streak.
+                    Positioned(
+                      left: 0,
+                      top: 4,
+                      width: cardW,
+                      child: drift(
+                        0.16,
+                        FadeSlideIn(
+                          delay: const Duration(milliseconds: 260),
+                          scale: true,
+                          child: _HeroGlass(
+                            icon: Icons.local_fire_department_rounded,
+                            iconColor: p.warning,
+                            label: 'Streak',
+                            child: _countLine(
+                              p,
+                              meds.currentStreak,
+                              meds.currentStreak == 1 ? 'day' : 'days',
+                              visible,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    // Adherence with its weekly sparkline.
+                    Positioned(
+                      right: 0,
+                      top: height * 0.5,
+                      width: cardW,
+                      child: drift(
+                        0.24,
+                        FadeSlideIn(
+                          delay: const Duration(milliseconds: 380),
+                          scale: true,
+                          child: _HeroGlass(
+                            icon: Icons.insights_rounded,
+                            label: 'Adherence',
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _countLine(
+                                  p,
+                                  meds.adherenceRate.round(),
+                                  '%',
+                                  visible,
+                                ),
+                                if (weekly.length >= 2) ...[
+                                  const SizedBox(height: 6),
+                                  Sparkline(
+                                    values: [for (final x in weekly) x.percent],
+                                    max: 100,
+                                    height: 26,
+                                    run: visible,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    // Days taken.
+                    Positioned(
+                      left: 0,
+                      bottom: 0,
+                      width: cardW,
+                      child: drift(
+                        0.1,
+                        FadeSlideIn(
+                          delay: const Duration(milliseconds: 500),
+                          scale: true,
+                          child: _HeroGlass(
+                            icon: Icons.task_alt_rounded,
+                            label: 'Days taken',
+                            child: _countLine(
+                              p,
+                              meds.treatmentDays,
+                              meds.totalScheduledDays != null
+                                  ? 'of ${meds.totalScheduledDays}'
+                                  : 'days',
+                              visible,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ),
-          ),
-          const SizedBox(height: 10),
+              const SizedBox(height: 10),
+              Text(
+                'Complete your full course for successful recovery.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12.5, color: p.textTertiary),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _countLine(AppPalette p, num value, String unit, bool run) {
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          CountUp(value: value, run: run, style: AppType.metric(p.textPrimary, size: 24)),
+          const SizedBox(width: 4),
           Text(
-            'Complete your full course for successful recovery.',
-            style: TextStyle(color: _glass(0.75), fontSize: 11.5),
+            unit,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: p.textSecondary,
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildFollowUpCard(MedicationsProvider meds) {
-    final status = meds.nextFollowUpStatus;
-    final isOverdue = status == 'overdue';
+  // ---------- Summary panel: user chip, 2×2 metrics, today's dose ----------
 
-    return _GlassCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Expanded(
-                child: _HeroLabel(
-                  icon: Icons.event_rounded,
-                  text: 'NEXT FOLLOW-UP',
-                ),
-              ),
-              if (status == 'overdue' || status == 'due')
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: isOverdue
-                        ? const Color(0xFFFCEFEC)
-                        : const Color(0xFFFBF3E2),
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                  child: Text(
-                    isOverdue ? 'Overdue' : 'Soon',
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      color: isOverdue
-                          ? const Color(0xFF8C3226)
-                          : const Color(0xFF7C5713),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            meds.nextFollowUpDate != null
-                ? _formatFollowUpDate(meds.nextFollowUpDate!)
-                : 'No follow-up scheduled',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.3,
-            ),
-          ),
-          Text(
-            isOverdue
-                ? 'A follow-up is overdue — contact your clinic.'
-                : status == 'due'
-                    ? 'Your check-up is coming up soon.'
-                    : 'Keep your review appointments on schedule.',
-            style: TextStyle(color: _glass(0.8), fontSize: 12),
-          ),
-          const SizedBox(height: 10),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: _glass(0.12),
-              borderRadius: BorderRadius.circular(AppRadius.md + 2),
-            ),
-            child: Row(
+  Widget _buildSummaryPanel(
+    BuildContext context,
+    AppPalette p,
+    MedicationsProvider meds,
+    String initials,
+    String firstName,
+  ) {
+    final next = meds.nextAlarm;
+    final (nextTime, nextUnit) = _splitTime(next?.displayTime);
+    final followStatus = meds.nextFollowUpStatus;
+    final followDate = meds.nextFollowUpDate;
+
+    return PrimaryPanel(
+      child: RevealOnView(
+        builder: (context, visible) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Icon(Icons.medication_rounded, size: 18, color: _glass(0.85)),
+                Flexible(
+                  child: AvatarChip(
+                    initials: initials,
+                    name: firstName.isEmpty ? 'My plan' : firstName,
+                    onTap: () => widget.onViewChange?.call('profile'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                CircleIconButton(
+                  icon: Icons.calendar_month_rounded,
+                  tooltip: 'Open calendar',
+                  tone: CircleTone.onPrimary,
+                  onPressed: () => widget.onViewChange?.call('calendar'),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpace.md),
+            Row(
+              children: [
+                Expanded(
+                  child: MetricTile(
+                    icon: Icons.alarm_rounded,
+                    label: 'Next dose',
+                    tag: next != null ? 'Play' : 'Set up',
+                    value: nextTime,
+                    unit: nextUnit,
+                    // Plays the alarm screen as a preview, as before.
+                    onTap: next != null
+                        ? () => AlarmRingingPage.open(context, next)
+                        : () => widget.onViewChange?.call('reminder'),
+                  ),
+                ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'MEDICATION PLAN',
-                        style: TextStyle(
-                          color: _glass(0.7),
-                          fontSize: 9.5,
-                          letterSpacing: 1,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        meds.upcomingMedicationNames.isNotEmpty
-                            ? meds.upcomingMedicationNames
-                            : 'Your medication list will appear here.',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
+                  child: MetricTile(
+                    icon: Icons.local_fire_department_rounded,
+                    label: 'Streak',
+                    count: meds.currentStreak,
+                    unit: meds.currentStreak == 1 ? 'day' : 'days',
+                    run: visible,
+                    heroTag: _tagStreak,
+                    onTap: _openStreakDetail,
                   ),
                 ),
               ],
             ),
-          ),
-        ],
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: MetricTile(
+                    icon: Icons.insights_rounded,
+                    label: 'Adherence',
+                    count: meds.adherenceRate.round(),
+                    unit: '%',
+                    run: visible,
+                    heroTag: _tagAdherence,
+                    onTap: _openAdherenceDetail,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: MetricTile(
+                    icon: Icons.event_rounded,
+                    label: 'Follow-up',
+                    tag: switch (followStatus) {
+                      'overdue' => 'Overdue',
+                      'due' => 'Soon',
+                      _ => 'Next',
+                    },
+                    value: followDate != null ? shortDate(followDate) : 'None',
+                    unit: followDate != null ? '${followDate.year}' : '',
+                    heroTag: _tagFollowUp,
+                    onTap: _openFollowUpDetail,
+                  ),
+                ),
+              ],
+            ),
+            if (meds.canLogDoses) ...[
+              const SizedBox(height: AppSpace.md),
+              AnimatedSwitcher(
+                duration: Motion.of(context, Motion.morph),
+                switchInCurve: Motion.emphasized,
+                transitionBuilder: (child, a) => FadeTransition(
+                  opacity: a,
+                  child: SizeTransition(sizeFactor: a, child: child),
+                ),
+                child: meds.hasTakenToday
+                    ? KeyedSubtree(
+                        key: const ValueKey('done'),
+                        child: _todayDoneCard(p, meds),
+                      )
+                    : KeyedSubtree(
+                        key: const ValueKey('todo'),
+                        child: _todayActionCard(context, p, meds),
+                      ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
 
-  // ---------- Next dose ----------
+  /// "09:00 AM" → ("09:00", "AM").
+  (String, String) _splitTime(String? display) {
+    if (display == null) return ('Not set', '');
+    final i = display.lastIndexOf(' ');
+    if (i <= 0) return (display, '');
+    return (display.substring(0, i), display.substring(i + 1));
+  }
 
   // ---------- Today's dose (the main action) ----------
 
-  /// The one clear "what do I do today" card: take today's dose, or — once it
-  /// is logged — its current state. The dose can be taken any time during the
-  /// day, so this lives on the home screen, not only on the alarm.
-  Widget _buildTodayDoseCard(
-    BuildContext context,
-    AppPalette p,
-    MedicationsProvider meds,
-  ) {
-    // No regimen assigned yet → nothing to take; keep the home screen clean.
-    if (!meds.canLogDoses) return const SizedBox.shrink();
-
-    if (meds.hasTakenToday) {
-      return _todayDoneCard(p, meds);
-    }
-    return _todayActionCard(context, p, meds);
-  }
-
   /// Not taken yet: a big primary action. VOT patients record proof; everyone
-  /// else confirms with one tap.
+  /// else confirms with one tap. The dose can be taken any time during the
+  /// day, so this lives on the home screen, not only on the alarm.
   Widget _todayActionCard(
     BuildContext context,
     AppPalette p,
@@ -501,70 +556,43 @@ class _DashboardPageState extends State<DashboardPage> {
       }
     }
 
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [p.brandAction, p.primary],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Divider(height: 1, color: Colors.white.withValues(alpha: 0.18)),
+        const SizedBox(height: AppSpace.md),
+        Eyebrow("TODAY'S DOSE", color: Colors.white.withValues(alpha: 0.8)),
+        const SizedBox(height: 6),
+        const Text(
+          'You haven\'t taken it yet',
+          style: TextStyle(
+            fontSize: 21,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.3,
+            color: Colors.white,
+            height: 1.15,
+          ),
         ),
-        borderRadius: BorderRadius.circular(AppRadius.xl),
-        boxShadow: [
-          BoxShadow(
-            color: p.primary.withValues(alpha: 0.30),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+        const SizedBox(height: 4),
+        Text(
+          isVot
+              ? 'Record yourself taking your medicine on an empty stomach, before eating anything.'
+              : 'Take your medicine on an empty stomach, before eating anything — then tap below.',
+          style: TextStyle(
+            fontSize: 13,
+            height: 1.4,
+            color: Colors.white.withValues(alpha: 0.88),
           ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _SectionLabel("TODAY'S DOSE", color: _glass(0.8)),
-          const SizedBox(height: 6),
-          const Text(
-            'You haven\'t taken it yet',
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-              color: Colors.white,
-              height: 1.15,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            isVot
-                ? 'Record yourself taking your medicine on an empty stomach, before eating anything.'
-                : 'Take your medicine on an empty stomach, before eating anything — then tap below.',
-            style: TextStyle(fontSize: 13, height: 1.4, color: _glass(0.85)),
-          ),
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            height: 52,
-            child: ElevatedButton.icon(
-              onPressed: onPressed,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.white,
-                foregroundColor: p.primaryStrong,
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
-              icon: Icon(
-                isVot ? Icons.videocam_rounded : Icons.check_circle_rounded,
-                size: 22,
-              ),
-              label: Text(
-                isVot ? 'Record & take my dose' : 'Mark dose as taken',
-                style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
-              ),
-            ),
-          ),
-        ],
-      ),
+        ),
+        const SizedBox(height: AppSpace.md),
+        PillButton(
+          variant: PillVariant.onPrimary,
+          leadingIcon: true,
+          icon: isVot ? Icons.videocam_rounded : Icons.check_circle_rounded,
+          label: isVot ? 'Record & take my dose' : 'Mark dose as taken',
+          onPressed: onPressed,
+        ),
+      ],
     );
   }
 
@@ -602,38 +630,42 @@ class _DashboardPageState extends State<DashboardPage> {
       title = 'Verified by your nurse';
       subtitle = 'Today\'s dose is confirmed. Well done!';
     } else if (votStatus == 'rejected' || votStatus == 'resubmission_required') {
-      icon = Icons.error_outline_rounded;
-      tone = p.danger;
-      toneBg = p.dangerBg;
-      title = 'A new recording is needed';
-      subtitle = 'Your nurse asked for a new recording — see the card below.';
+      icon = Icons.support_agent_rounded;
+      tone = p.warning;
+      toneBg = p.warningBg;
+      title = 'Your nurse couldn’t verify it';
+      subtitle = 'No need to record again — talk to your nurse if you took it.';
     }
 
     return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: _cardDecoration(p),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: p.card,
+        borderRadius: BorderRadius.circular(AppRadius.xl),
+      ),
       child: Row(
         children: [
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: toneBg,
-              borderRadius: BorderRadius.circular(AppRadius.lg),
+          PulseOnChange(
+            trigger: title,
+            child: IconCircle(
+              icon: icon,
+              size: 46,
+              color: tone,
+              background: toneBg,
+              iconSize: 24,
             ),
-            child: Icon(icon, color: tone, size: 26),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _SectionLabel("TODAY'S DOSE", color: p.textTertiary),
+                Eyebrow("TODAY'S DOSE", color: p.textTertiary),
                 const SizedBox(height: 3),
                 Text(
                   title,
                   style: TextStyle(
-                    fontSize: 16,
+                    fontSize: 15.5,
                     fontWeight: FontWeight.w700,
                     color: p.textPrimary,
                   ),
@@ -651,96 +683,110 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  Widget _buildNextDoseCard(
-    BuildContext context,
-    AppPalette p,
-    MedicationsProvider meds,
-  ) {
-    final next = meds.nextAlarm;
+  // ---------- Follow-up ----------
 
-    return PressableScale(
-      enabled: next != null,
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: _cardDecoration(p),
-        child: Row(
+  Widget _buildFollowUpCard(AppPalette p, MedicationsProvider meds) {
+    return SurfaceCard(
+      radius: AppRadius.card,
+      child: _followUpContent(p, meds),
+    );
+  }
+
+  Widget _followUpContent(AppPalette p, MedicationsProvider meds) {
+    final status = meds.nextFollowUpStatus;
+    final isOverdue = status == 'overdue';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
           children: [
-            Container(
-              width: 52,
-              height: 52,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [p.brandAction, p.primary],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(AppRadius.lg),
-                boxShadow: [
-                  BoxShadow(
-                    color: p.primary.withValues(alpha: 0.3),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
+            IconCircle(icon: Icons.event_rounded, size: 38),
+            const SizedBox(width: 10),
+            const Expanded(child: Eyebrow('NEXT FOLLOW-UP')),
+            if (status == 'overdue' || status == 'due')
+              StatusChip(
+                label: isOverdue ? 'Overdue' : 'Soon',
+                icon: isOverdue
+                    ? Icons.priority_high_rounded
+                    : Icons.schedule_rounded,
+                color: isOverdue ? p.danger : p.warning,
+                background: isOverdue ? p.dangerBg : p.warningBg,
               ),
-              child: const Icon(
-                Icons.alarm_rounded,
-                color: Colors.white,
-                size: 26,
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _SectionLabel('NEXT DOSE', color: p.textTertiary),
-                  const SizedBox(height: 3),
-                  Text(
-                    next != null ? next.displayTime : 'No alarm set',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      height: 1.1,
-                      letterSpacing: -0.4,
-                      color: p.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    next != null
-                        ? '${next.label} • ${next.medicationName}'
-                        : 'Tap Reminder to set your time',
-                    style: TextStyle(fontSize: 12, color: p.textSecondary),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            IconButton.filledTonal(
-              onPressed: next == null
-                  ? null
-                  : () => AlarmRingingPage.open(context, next),
-              tooltip: 'Preview alarm',
-              style: IconButton.styleFrom(
-                backgroundColor: p.primarySoft,
-                foregroundColor: p.primaryStrong,
-              ),
-              icon: const Icon(Icons.play_arrow_rounded),
-            ),
           ],
         ),
-      ),
+        const SizedBox(height: 12),
+        Text(
+          meds.nextFollowUpDate != null
+              ? _formatFollowUpDate(meds.nextFollowUpDate!)
+              : 'No follow-up scheduled',
+          style: TextStyle(
+            color: p.textPrimary,
+            fontSize: 22,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.4,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          isOverdue
+              ? 'A follow-up is overdue — contact your clinic.'
+              : status == 'due'
+                  ? 'Your check-up is coming up soon.'
+                  : 'Keep your review appointments on schedule.',
+          style: TextStyle(color: p.textSecondary, fontSize: 13),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: p.subtle,
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+            border: Border.all(color: p.borderLight),
+          ),
+          child: Row(
+            children: [
+              IconCircle(
+                icon: Icons.medication_rounded,
+                size: 34,
+                background: p.card,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Eyebrow('MEDICATION PLAN'),
+                    const SizedBox(height: 2),
+                    Text(
+                      meds.upcomingMedicationNames.isNotEmpty
+                          ? meds.upcomingMedicationNames
+                          : 'Your medication list will appear here.',
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
   // ---------- Video-Observed Therapy ----------
 
-  /// Where today's recorded dose stands with the nurse — or, when the nurse
-  /// asked for it, a direct way to record again.
+  /// Where the latest recorded dose stands with the nurse. When the nurse
+  /// could not verify a recording (or it never arrived), this explains it and
+  /// points the patient to their nurse — a dose is never recorded twice, since
+  /// the medicine may already have been taken.
   Widget _buildVotCard(BuildContext context, AppPalette p, MedicationsProvider meds) {
-    final needing = meds.doseNeedingProof;
+    final unverified = meds.unverifiedDose;
     final today = meds.votStatusOn(DateTime.now());
 
     final Color tone;
@@ -749,16 +795,19 @@ class _DashboardPageState extends State<DashboardPage> {
     final String title;
     final String body;
 
-    if (needing != null) {
+    if (unverified != null) {
+      final note = unverified.reviewReason?.trim();
       tone = p.warning;
       toneBg = p.warningBg;
-      icon = Icons.replay_rounded;
-      title = needing.verificationStatus == 'awaiting_proof'
-          ? 'Proof needed for ${needing.formattedDate}'
-          : 'Please record ${needing.formattedDate} again';
-      body = needing.reviewReason?.trim().isNotEmpty == true
-          ? 'Your nurse: ${needing.reviewReason}'
-          : 'Your nurse needs a recording of this dose.';
+      icon = Icons.support_agent_rounded;
+      title = unverified.verificationStatus == 'awaiting_proof'
+          ? 'Video for ${unverified.formattedDate} not received'
+          : '${unverified.formattedDate} couldn’t be verified';
+      body = [
+        if (note != null && note.isNotEmpty) 'Your nurse: $note',
+        'You don’t need to record it again. If you took your medicine, '
+            'please let your nurse know.',
+      ].join('\n');
     } else if (today == 'verified') {
       tone = p.success;
       toneBg = p.successBg;
@@ -786,30 +835,31 @@ class _DashboardPageState extends State<DashboardPage> {
       body = 'Record yourself taking each dose when your alarm rings.';
     }
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: _cardDecoration(p),
+    return SurfaceCard(
+      radius: AppRadius.card,
+      borderColor: unverified != null ? p.warning.withValues(alpha: 0.4) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: toneBg,
-                  borderRadius: BorderRadius.circular(AppRadius.md),
+              PulseOnChange(
+                trigger: title,
+                child: IconCircle(
+                  icon: icon,
+                  size: 44,
+                  color: tone,
+                  background: toneBg,
+                  iconSize: 22,
                 ),
-                child: Icon(icon, color: tone, size: 22),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _SectionLabel('NURSE REVIEW', color: p.textTertiary),
+                    const Eyebrow('NURSE REVIEW'),
                     const SizedBox(height: 3),
                     Text(
                       title,
@@ -829,24 +879,81 @@ class _DashboardPageState extends State<DashboardPage> {
               ),
             ],
           ),
-          if (needing != null) ...[
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: () async {
-                  final sent = await startVotFlow(context, existing: needing);
-                  if (sent && context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Proof sent — your nurse will review it.')),
-                    );
-                  }
-                },
-                icon: const Icon(Icons.videocam_rounded, size: 18),
-                label: const Text('Record again'),
-              ),
+        ],
+      ),
+    );
+  }
+
+  // ---------- Last 14 days (activity meter) ----------
+
+  List<BarDatum> _dayBars(AppPalette p, List<(DateTime, DayStatus)> days) {
+    return [
+      for (final (day, s) in days)
+        switch (s) {
+          DayStatus.taken => BarDatum(
+              1,
+              label: weekdayInitials[day.weekday - 1],
             ),
-          ],
+          DayStatus.held => BarDatum(
+              0.62,
+              color: p.warning.withValues(alpha: 0.75),
+              marker: Icons.flag_rounded,
+              label: weekdayInitials[day.weekday - 1],
+            ),
+          DayStatus.missed => BarDatum(
+              0.14,
+              color: p.danger.withValues(alpha: 0.55),
+              marker: Icons.close_rounded,
+              label: weekdayInitials[day.weekday - 1],
+            ),
+          DayStatus.pending => BarDatum(
+              0.3,
+              label: weekdayInitials[day.weekday - 1],
+            ),
+          DayStatus.none => BarDatum(
+              0,
+              color: p.borderLight,
+              label: weekdayInitials[day.weekday - 1],
+            ),
+        },
+    ];
+  }
+
+  Widget _buildActivityChart(AppPalette p, MedicationsProvider meds) {
+    final days = lastDays(meds, 14);
+    final taken = days
+        .where((d) => d.$2 == DayStatus.taken || d.$2 == DayStatus.held)
+        .length;
+    final expected = days
+        .where((d) =>
+            d.$2 == DayStatus.taken ||
+            d.$2 == DayStatus.held ||
+            d.$2 == DayStatus.missed)
+        .length;
+
+    return ChartCard(
+      title: 'Last 14 days',
+      unit: 'daily doses',
+      summary: expected == 0
+          ? 'No doses expected yet'
+          : '$taken of $expected days taken',
+      empty: days.every((d) => d.$2 == DayStatus.none),
+      emptyText: 'Your daily doses will appear here once your treatment starts.',
+      trailing: _TrendBadge(meds: meds),
+      chart: (context, visible) => ActivityBars(
+        bars: _dayBars(p, days),
+        highlight: days.length - 1,
+        height: 104,
+        run: visible,
+      ),
+      footer: Wrap(
+        spacing: 14,
+        runSpacing: 6,
+        children: [
+          _LegendDot(color: p.chartMuted, label: 'Taken'),
+          _LegendDot(color: p.primary, label: 'Today'),
+          _LegendIcon(icon: Icons.flag_rounded, color: p.warning, label: 'Needs attention'),
+          _LegendIcon(icon: Icons.close_rounded, color: p.danger, label: 'Missed'),
         ],
       ),
     );
@@ -861,27 +968,14 @@ class _DashboardPageState extends State<DashboardPage> {
     final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;
     final leadingBlanks = firstOfMonth.weekday % 7; // Sunday-first
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: _cardDecoration(p),
+    return SurfaceCard(
+      radius: AppRadius.card,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: p.primarySoft,
-                  borderRadius: BorderRadius.circular(AppRadius.md),
-                ),
-                child: Icon(
-                  Icons.calendar_month_rounded,
-                  size: 18,
-                  color: p.primaryStrong,
-                ),
-              ),
+              IconCircle(icon: Icons.calendar_month_rounded, size: 36),
               const SizedBox(width: 10),
               Expanded(
                 child: AnimatedSwitcher(
@@ -894,21 +988,27 @@ class _DashboardPageState extends State<DashboardPage> {
                     _monthLabel,
                     key: ValueKey(_month),
                     style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w800,
                       color: p.textPrimary,
                     ),
                   ),
                 ),
               ),
-              _MiniMonthButton(
+              CircleIconButton(
                 icon: Icons.chevron_left_rounded,
-                onTap: () => _changeMonth(-1),
+                tooltip: 'Previous month',
+                tone: CircleTone.soft,
+                size: 40,
+                onPressed: () => _changeMonth(-1),
               ),
               const SizedBox(width: 8),
-              _MiniMonthButton(
+              CircleIconButton(
                 icon: Icons.chevron_right_rounded,
-                onTap: _canGoForward ? () => _changeMonth(1) : null,
+                tooltip: 'Next month',
+                tone: CircleTone.soft,
+                size: 40,
+                onPressed: _canGoForward ? () => _changeMonth(1) : null,
               ),
             ],
           ),
@@ -959,8 +1059,9 @@ class _DashboardPageState extends State<DashboardPage> {
               crossAxisCount: 7,
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 4,
-              crossAxisSpacing: 4,
+              padding: EdgeInsets.zero,
+              mainAxisSpacing: 5,
+              crossAxisSpacing: 5,
               childAspectRatio: 1.0,
               children: [
                 for (var i = 0; i < leadingBlanks; i++) const SizedBox.shrink(),
@@ -978,6 +1079,7 @@ class _DashboardPageState extends State<DashboardPage> {
             children: [
               _LegendDot(color: p.primary, label: 'Taken'),
               _LegendDot(color: p.warning, label: 'Flagged', ring: true),
+              _LegendDot(color: p.primaryTint, label: 'Due today'),
               _LegendDot(color: p.danger, label: 'Missed'),
               _LegendDot(color: p.primaryStrong, label: 'Today', ring: true),
             ],
@@ -998,13 +1100,18 @@ class _DashboardPageState extends State<DashboardPage> {
     final taken = doses.isNotEmpty;
     // Flagged, or a VOT dose that still needs (new) proof.
     final flagged = taken && meds.isDayHeld(day);
-    final missed = !taken && !isFuture && !beforeStart;
+    // Today with nothing recorded yet is "due", not missed.
+    final due = isToday && !beforeStart && meds.logsOnDay(day).isEmpty;
+    final missed = !taken && !isFuture && !beforeStart && !due;
 
     Color background = Colors.transparent;
     Color foreground = p.textPrimary;
     Color borderColor = Colors.transparent;
 
-    if (taken && !flagged) {
+    if (due) {
+      background = p.primarySoft;
+      foreground = p.primaryStrong;
+    } else if (taken && !flagged) {
       background = p.primary;
       foreground = p.onPrimary;
     } else if (flagged) {
@@ -1023,7 +1130,7 @@ class _DashboardPageState extends State<DashboardPage> {
     return Container(
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(AppRadius.md - 1),
+        shape: BoxShape.circle,
         border: Border.all(
           color: isToday ? p.primaryStrong : borderColor,
           width: isToday ? 2 : 1,
@@ -1052,62 +1159,65 @@ class _DashboardPageState extends State<DashboardPage> {
 
   // ---------- Today ----------
 
-  /// A slim list of today's remaining doses.
+  /// A slim schedule of today's remaining doses.
   Widget _buildTodayDoses(AppPalette p, List<Alarm> alarms) {
-    if (alarms.isEmpty) {
-      return const SizedBox.shrink();
-    }
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 14, 8, 6),
-      decoration: _cardDecoration(p),
+    return SurfaceCard(
+      radius: AppRadius.card,
+      padding: const EdgeInsets.fromLTRB(18, 16, 10, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _SectionLabel('TODAY', color: p.textTertiary),
-          const SizedBox(height: 6),
+          const Eyebrow('TODAY'),
+          const SizedBox(height: 8),
           for (var i = 0; i < alarms.length; i++)
             FadeSlideIn(
-              index: 6 + i,
+              index: 8 + i,
               offset: 10,
               child: Padding(
-                padding: const EdgeInsets.only(bottom: 4),
+                padding: const EdgeInsets.only(bottom: 6),
                 child: Row(
                   children: [
                     Container(
-                      width: 30,
-                      height: 30,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
                       decoration: BoxDecoration(
                         color: p.primarySoft,
-                        borderRadius: BorderRadius.circular(AppRadius.sm + 2),
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
                       ),
-                      child: Icon(
-                        Icons.access_time_rounded,
-                        size: 16,
-                        color: p.primaryStrong,
+                      child: Text(
+                        alarms[i].displayTime,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: p.primaryStrong,
+                          fontFeatures: AppType.tabular,
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 12),
                     Expanded(
-                      child: Text.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(
-                              text: alarms[i].displayTime,
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: p.textPrimary,
-                              ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            alarms[i].medicationName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: p.textPrimary,
                             ),
-                            TextSpan(
-                              text: '  ·  ${alarms[i].medicationName}',
-                              style: TextStyle(color: p.textSecondary),
-                            ),
-                          ],
-                        ),
-                        style: const TextStyle(fontSize: 13),
-                        overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            alarms[i].label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12, color: p.textSecondary),
+                          ),
+                        ],
                       ),
                     ),
                     TextButton(
@@ -1119,6 +1229,263 @@ class _DashboardPageState extends State<DashboardPage> {
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  // ---------- Detail screens (tiles morph into these) ----------
+
+  void _goCalendar() => widget.onViewChange?.call('calendar');
+
+  void _openCourseDetail(String daysLabel) {
+    _openDetail(
+      MetricDetailPage(
+        heroTag: _tagCourse,
+        light: 'Course',
+        bold: 'Progress',
+        icon: Icons.donut_large_rounded,
+        subtitle: 'How much of your scheduled treatment course has passed.',
+        ctaLabel: 'Open calendar',
+        ctaIcon: Icons.calendar_month_rounded,
+        onCta: _goCalendar,
+        hero: (context) {
+          final m = context.watch<MedicationsProvider>();
+          final p = context.palette;
+          return RevealOnView(
+            builder: (context, visible) => Column(
+              children: [
+                ProgressRing(
+                  value: m.progressPercentage / 100,
+                  size: 200,
+                  stroke: 16,
+                  run: visible,
+                  center: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CountUp(
+                        value: m.progressPercentage,
+                        run: visible,
+                        suffix: '%',
+                        style: AppType.metric(p.textPrimary, size: 44),
+                      ),
+                      Text(
+                        'of the course',
+                        style: TextStyle(fontSize: 12.5, color: p.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  daysLabel,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: p.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+        body: (context) {
+          final m = context.watch<MedicationsProvider>();
+          final p = context.palette;
+          return SurfaceCard(
+            radius: AppRadius.card,
+            child: Row(
+              children: [
+                IconCircle(icon: Icons.flag_circle_rounded, size: 40),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    m.treatmentEndDate != null
+                        ? 'Your course is scheduled to finish on '
+                            '${_formatFollowUpDate(m.treatmentEndDate!)}. '
+                            'Complete your full course for successful recovery.'
+                        : 'Complete your full course for successful recovery.',
+                    style: TextStyle(fontSize: 13.5, height: 1.45, color: p.textBody),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _openStreakDetail() {
+    _openDetail(
+      MetricDetailPage(
+        heroTag: _tagStreak,
+        light: 'Your',
+        bold: 'Streak',
+        icon: Icons.local_fire_department_rounded,
+        subtitle: 'Days in a row, ending today, with a dose taken.',
+        ctaLabel: 'Open calendar',
+        ctaIcon: Icons.calendar_month_rounded,
+        onCta: _goCalendar,
+        hero: (context) {
+          final m = context.watch<MedicationsProvider>();
+          final p = context.palette;
+          final days = lastDays(m, 30);
+          return RevealOnView(
+            builder: (context, visible) => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    CountUp(
+                      value: m.currentStreak,
+                      run: visible,
+                      style: AppType.metric(p.textPrimary, size: 56),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      m.currentStreak == 1 ? 'day in a row' : 'days in a row',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: p.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  'Last 30 days',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: p.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Semantics(
+                  label: '${days.where((d) => d.$2 == DayStatus.taken || d.$2 == DayStatus.held).length} '
+                      'of the last 30 days had a dose taken',
+                  excludeSemantics: true,
+                  child: ActivityBars(
+                    bars: [
+                      for (final b in _dayBars(p, days))
+                        BarDatum(b.value, color: b.color, marker: b.marker),
+                    ],
+                    highlight: days.length - 1,
+                    height: 120,
+                    maxBarWidth: 8,
+                    run: visible,
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+        body: (context) => _InfoNote(
+          icon: Icons.info_outline_rounded,
+          text: 'Today counts once your dose is logged — until then your '
+              'streak runs up to yesterday, so it does not reset each morning.',
+        ),
+      ),
+    );
+  }
+
+  void _openAdherenceDetail() {
+    _openDetail(
+      MetricDetailPage(
+        heroTag: _tagAdherence,
+        light: 'Dose',
+        bold: 'Adherence',
+        icon: Icons.insights_rounded,
+        subtitle: 'The share of days a dose was expected that one was taken — '
+            'the same figure your clinic sees.',
+        ctaLabel: 'Open calendar',
+        ctaIcon: Icons.calendar_month_rounded,
+        onCta: _goCalendar,
+        hero: (context) {
+          final m = context.watch<MedicationsProvider>();
+          final p = context.palette;
+          final weekly = weeklyAdherence(m);
+          return RevealOnView(
+            builder: (context, visible) => Column(
+              children: [
+                ProgressRing(
+                  value: m.adherenceRate / 100,
+                  size: 180,
+                  stroke: 16,
+                  run: visible,
+                  center: CountUp(
+                    value: m.adherenceRate.round(),
+                    run: visible,
+                    suffix: '%',
+                    style: AppType.metric(p.textPrimary, size: 42),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Weekly adherence · %',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: p.textPrimary,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    weekly.length >= 2
+                        ? 'Drag along the line to see each week.'
+                        : 'Your weekly trend appears after two weeks of treatment.',
+                    style: TextStyle(fontSize: 12, color: p.textTertiary),
+                  ),
+                ),
+                if (weekly.length >= 2) ...[
+                  const SizedBox(height: 30),
+                  Semantics(
+                    label: 'Weekly adherence from '
+                        '${weekly.first.percent.round()}% to '
+                        '${weekly.last.percent.round()}%',
+                    excludeSemantics: true,
+                    child: Sparkline(
+                      values: [for (final w in weekly) w.percent],
+                      labels: [
+                        for (final w in weekly) 'Week of ${shortDate(w.weekStart)}',
+                      ],
+                      format: (v) => '${v.round()}%',
+                      max: 100,
+                      height: 90,
+                      interactive: true,
+                      run: visible,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _openFollowUpDetail() {
+    _openDetail(
+      MetricDetailPage(
+        heroTag: _tagFollowUp,
+        light: 'Next',
+        bold: 'Follow-up',
+        icon: Icons.event_rounded,
+        subtitle: 'Your next review appointment at the clinic.',
+        ctaLabel: 'Got it',
+        hero: (context) => _followUpContent(
+          context.palette,
+          context.watch<MedicationsProvider>(),
+        ),
       ),
     );
   }
@@ -1141,154 +1508,223 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 }
 
-/// Translucent card that sits on the green hero.
-class _GlassCard extends StatelessWidget {
-  final Widget child;
+// =====================================================================
+// Pieces
+// =====================================================================
 
-  const _GlassCard({required this.child});
+/// The hero visual: a soft halo, the course-progress ring and a glossy
+/// sphere in the brand greens, with the percentage counted up inside.
+/// Tapping it morphs into the course detail.
+class _CourseOrb extends StatelessWidget {
+  final double size;
+  final int percent;
+  final bool run;
+  final VoidCallback onTap;
 
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: _glass(0.12),
-        borderRadius: BorderRadius.circular(AppRadius.xl),
-        border: Border.all(color: _glass(0.18)),
-      ),
-      child: child,
-    );
-  }
-}
-
-/// Small caps label with an icon, for cards on the hero.
-class _HeroLabel extends StatelessWidget {
-  final IconData icon;
-  final String text;
-
-  const _HeroLabel({required this.icon, required this.text});
+  const _CourseOrb({
+    required this.size,
+    required this.percent,
+    required this.run,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Icon(icon, size: 15, color: Colors.white),
-        const SizedBox(width: 8),
-        Flexible(
-          child: Text(
-            text,
-            style: TextStyle(
-              color: _glass(0.9),
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 1.2,
-            ),
+    final p = context.palette;
+    final sphere = size - 44;
+
+    return Semantics(
+      button: true,
+      label: 'Course progress $percent percent. Open details.',
+      excludeSemantics: true,
+      child: GestureDetector(
+        onTap: onTap,
+        child: SizedBox.square(
+          dimension: size,
+          child: Stack(
+            alignment: Alignment.center,
+            clipBehavior: Clip.none,
+            children: [
+              // Halo.
+              Container(
+                width: size * 1.3,
+                height: size * 1.3,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      p.primaryTint.withValues(alpha: 0.7),
+                      p.primaryTint.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+              ),
+              ProgressRing(
+                value: percent / 100,
+                size: size,
+                stroke: 13,
+                run: run,
+              ),
+              // Glossy sphere: light from the top-left for a 3D feel.
+              MorphHero(
+                tag: _tagCourse,
+                color: p.primarySoft,
+                radius: sphere / 2,
+                child: Container(
+                  width: sphere,
+                  height: sphere,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      center: const Alignment(-0.35, -0.45),
+                      radius: 0.95,
+                      colors: [Colors.white, p.primarySoft, p.primaryTint],
+                      stops: const [0, 0.55, 1],
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: p.primaryStrong.withValues(alpha: 0.22),
+                        blurRadius: 30,
+                        spreadRadius: -6,
+                        offset: const Offset(0, 16),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      CountUp(
+                        value: percent,
+                        run: run,
+                        suffix: '%',
+                        style: AppType.metric(p.primaryStrong, size: sphere * 0.24),
+                      ),
+                      Text(
+                        'course done',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: p.textBody,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-      ],
+      ),
     );
   }
 }
 
-class _StreakChip extends StatelessWidget {
-  final int days;
+/// Small frosted card floating over the hero.
+class _HeroGlass extends StatelessWidget {
+  final IconData icon;
+  final Color? iconColor;
+  final String label;
+  final Widget child;
 
-  const _StreakChip({required this.days});
+  const _HeroGlass({
+    required this.icon,
+    required this.label,
+    required this.child,
+    this.iconColor,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: _glass(0.14),
-        borderRadius: BorderRadius.circular(AppRadius.md + 2),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+    final p = context.palette;
+    return GlassCard(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(
-            Icons.local_fire_department_rounded,
-            size: 16,
-            color: Color(0xFFFFC56B),
+          Row(
+            children: [
+              Icon(icon, size: 16, color: iconColor ?? p.primary),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: p.textSecondary,
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 4),
-          AnimatedCount(
-            value: days,
-            suffix: ' day streak',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
+          const SizedBox(height: 4),
+          child,
         ],
       ),
     );
   }
 }
 
-class _SectionLabel extends StatelessWidget {
-  final String text;
-  final Color color;
+/// This week vs last week, as an arrow chip that pulses when it changes.
+class _TrendBadge extends StatelessWidget {
+  final MedicationsProvider meds;
 
-  const _SectionLabel(this.text, {required this.color});
+  const _TrendBadge({required this.meds});
 
   @override
   Widget build(BuildContext context) {
-    return Text(
-      text,
-      style: TextStyle(
-        fontSize: 10.5,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 1.1,
-        color: color,
+    final p = context.palette;
+    final weekly = weeklyAdherence(meds, weeks: 2);
+    if (weekly.length < 2) return const SizedBox.shrink();
+    final delta = (weekly.last.percent - weekly.first.percent).round();
+    if (delta == 0) {
+      return StatusChip(
+        label: 'Steady',
+        icon: Icons.trending_flat_rounded,
+        color: p.textSecondary,
+        background: p.subtle,
+        dense: true,
+      );
+    }
+    final up = delta > 0;
+    return Semantics(
+      label: 'Adherence ${up ? 'up' : 'down'} ${delta.abs()} percent from last week',
+      excludeSemantics: true,
+      child: StatusChip(
+        label: '${up ? '▲' : '▼'} ${delta.abs()}%',
+        color: up ? p.success : p.danger,
+        background: up ? p.successBg : p.dangerBg,
+        dense: true,
       ),
     );
   }
 }
 
-class _HeroCircle extends StatelessWidget {
-  final double size;
-
-  const _HeroCircle({required this.size});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(shape: BoxShape.circle, color: _glass(0.07)),
-    );
-  }
-}
-
-class _MiniMonthButton extends StatelessWidget {
+class _InfoNote extends StatelessWidget {
   final IconData icon;
-  final VoidCallback? onTap;
+  final String text;
 
-  const _MiniMonthButton({required this.icon, this.onTap});
+  const _InfoNote({required this.icon, required this.text});
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final enabled = onTap != null;
-
-    return AnimatedOpacity(
-      duration: Motion.fast,
-      opacity: enabled ? 1 : 0.4,
-      child: Material(
-        color: p.primarySoft,
-        borderRadius: BorderRadius.circular(AppRadius.md),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(AppRadius.md),
-          child: SizedBox(
-            width: 32,
-            height: 32,
-            child: Icon(icon, color: p.primaryStrong, size: 20),
+    return SurfaceCard(
+      radius: AppRadius.card,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          IconCircle(icon: icon, size: 36),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(fontSize: 13.5, height: 1.45, color: p.textBody),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -1329,28 +1765,29 @@ class _LegendDot extends StatelessWidget {
   }
 }
 
-class _CurvePainter extends CustomPainter {
+class _LegendIcon extends StatelessWidget {
+  final IconData icon;
   final Color color;
+  final String label;
 
-  _CurvePainter(this.color);
+  const _LegendIcon({
+    required this.icon,
+    required this.color,
+    required this.label,
+  });
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.fill;
-
-    final path = Path()
-      ..moveTo(0, size.height)
-      ..quadraticBezierTo(size.width / 2, -size.height, size.width, size.height)
-      ..lineTo(size.width, 0)
-      ..lineTo(0, 0)
-      ..close();
-
-    canvas.drawPath(path, paint);
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 13, color: color),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: TextStyle(fontSize: 11.5, color: context.palette.textSecondary),
+        ),
+      ],
+    );
   }
-
-  @override
-  bool shouldRepaint(covariant _CurvePainter oldDelegate) =>
-      oldDelegate.color != color;
 }

@@ -538,6 +538,13 @@ export type AdherenceStatus = "taken" | "pending" | "missed" | "late" | "not_rec
 
 export interface AdherenceDay {
   date: string;
+  /**
+   * The day classified exactly like the patient's app: taken, review (VOT video
+   * waiting for the nurse — counts), attention (held out: flagged or not
+   * verified), due (today, nothing recorded yet), missed (a past treatment day
+   * with no dose), or none.
+   */
+  status: "taken" | "review" | "attention" | "due" | "missed" | "none";
   total_doses: number;
   taken: number;
   missed: number;
@@ -661,6 +668,18 @@ export interface PatientMonitoringData {
     late: number;
     verified: number;
     pending: number;
+    /** Plan start → today: the basis for the risk banner. */
+    to_date_rate: number | null;
+    to_date_expected: number;
+    to_date_taken: number;
+    /** The visible range, counted like the app's month summary. */
+    range_taken_days: number;
+    range_attention_days: number;
+    range_missed_days: number;
+    range_review_days: number;
+    /** Today is a treatment day with nothing recorded yet. */
+    today_due: boolean;
+    range_rate: number | null;
     not_recorded_days: number;
     monitoring_entries_count: number;
   };
@@ -1223,4 +1242,4 @@ export interface IVotSubmissionFilters {
   per_page?: number;
 }
 
-export type VotReviewAction = "verify" | "reject" | "request-resubmission";
+export type VotReviewAction = "verify" | "reject";

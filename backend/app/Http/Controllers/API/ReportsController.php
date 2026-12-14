@@ -26,7 +26,7 @@ class ReportsController extends BaseApiController
     private const MAX_RANGE_DAYS = 92;
 
     /** Recent logs / proof uploads returned per request. */
-    private const RECENT_LIMIT = 25;
+    private const RECENT_LIMIT = 100;
 
     public function index(Request $request): JsonResponse
     {

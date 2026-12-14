@@ -2,8 +2,8 @@
 
 /**
  * Review one VOT proof: who, which dose, the recording itself, earlier
- * attempts, and the three decisions. Every decision goes through an explicit
- * confirm step, and rejecting / asking again needs a reason the patient sees.
+ * attempts, and the two decisions (verify / can't verify). Each goes through an explicit
+ * confirm step with an optional note (shown to the patient when given).
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -12,7 +12,6 @@ import {
   CheckCircle2,
   Loader2,
   RefreshCw,
-  RotateCcw,
   ShieldCheck,
   XCircle,
 } from "lucide-react";
@@ -46,7 +45,6 @@ const ACTIONS: Record<
     label: string;
     confirmLabel: string;
     confirmText: string;
-    needsReason: boolean;
     reasonLabel: string;
     variant: "primary" | "destructive" | "outline";
     icon: React.ElementType;
@@ -56,28 +54,18 @@ const ACTIONS: Record<
     label: "Verify dose",
     confirmLabel: "Yes, verify dose",
     confirmText: "The dose is marked as observed and verified under your name. This cannot be undone.",
-    needsReason: false,
     reasonLabel: "Note (optional)",
     variant: "primary",
     icon: CheckCircle2,
   },
   reject: {
-    label: "Reject",
-    confirmLabel: "Reject submission",
-    confirmText: "The dose stops counting toward adherence. The recording is kept for the record.",
-    needsReason: true,
-    reasonLabel: "Why is this proof rejected? The patient will see this.",
+    label: "Can't verify",
+    confirmLabel: "Mark as not verified",
+    confirmText:
+      "Use this when the intake isn't visible or the video is faulty. The dose stops counting toward adherence and the recording is kept. The patient can't record this dose again (they may already have taken it) — they're asked to contact you, so follow up with them.",
+    reasonLabel: "Note (optional) — what couldn't be verified. The patient will see this.",
     variant: "destructive",
     icon: XCircle,
-  },
-  "request-resubmission": {
-    label: "Request new proof",
-    confirmLabel: "Send request",
-    confirmText: "The patient is notified to record this dose again. It is held out of adherence until new proof arrives.",
-    needsReason: true,
-    reasonLabel: "What should the patient do differently? They will see this.",
-    variant: "outline",
-    icon: RotateCcw,
   },
 };
 
@@ -123,11 +111,6 @@ export function VotReviewModal({ submissionId, onClose, onReviewed }: VotReviewM
 
   const confirm = async () => {
     if (!detail || !action) return;
-    const meta = ACTIONS[action];
-    if (meta.needsReason && reason.trim().length === 0) {
-      setActionError("Please enter a reason.");
-      return;
-    }
     setSubmitting(true);
     setActionError("");
     try {

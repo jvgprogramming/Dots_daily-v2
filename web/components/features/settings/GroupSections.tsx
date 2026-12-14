@@ -386,12 +386,6 @@ export function VotSettingsSection({ form }: { form: GroupForm }) {
             checked={form.bool("enroll_by_default")}
             onChange={(v) => form.set("enroll_by_default", v)}
           />
-          <ToggleRow
-            label="Allow new proof after a rejection"
-            hint="When off, a rejected dose stays rejected and the patient is told to contact their nurse."
-            checked={form.bool("allow_resubmit_after_reject")}
-            onChange={(v) => form.set("allow_resubmit_after_reject", v)}
-          />
         </div>
         <SaveBar form={form} />
       </Card>

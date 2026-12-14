@@ -330,7 +330,7 @@ class PatientRegistrationService
      * Course length comes from Settings → Treatment protocols for the chosen
      * regimen; unknown/individualized regimens keep the standard 6 months.
      */
-    private static function expectedEndDate(string $startDate, ?string $regimenType): Carbon
+    public static function expectedEndDate(string $startDate, ?string $regimenType): Carbon
     {
         $start = Carbon::parse($startDate);
         $regimen = AppSettings::regimen($regimenType);

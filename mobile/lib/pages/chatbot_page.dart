@@ -4,6 +4,12 @@ import 'package:provider/provider.dart';
 import '../data/faq_content.dart';
 import '../providers/chat_provider.dart';
 import '../theme/app_theme.dart';
+import '../widgets/layout/page_header.dart';
+import '../widgets/layout/responsive.dart';
+import '../widgets/motion.dart';
+import '../widgets/ui/buttons.dart';
+import '../widgets/ui/editorial.dart';
+import '../widgets/ui/surfaces.dart';
 
 /// Ask DOTi — a patient-facing help assistant. It answers frequently asked
 /// questions about TB treatment from a curated, offline knowledge base. The
@@ -22,6 +28,17 @@ class ChatbotPage extends StatelessWidget {
     );
   }
 }
+
+/// A line icon for each FAQ category, for the question cards.
+IconData _categoryIcon(String category) => switch (category) {
+  'Your Medicines' => Icons.medication_outlined,
+  'Side Effects' => Icons.healing_outlined,
+  'Missed Doses' => Icons.event_busy_outlined,
+  'Recording Your Dose' => Icons.videocam_outlined,
+  'Reminders & Alarm' => Icons.alarm_outlined,
+  'Follow-up Visits' => Icons.event_available_outlined,
+  _ => Icons.help_outline_rounded,
+};
 
 class _ChatView extends StatefulWidget {
   const _ChatView();
@@ -67,163 +84,173 @@ class _ChatViewState extends State<_ChatView> {
     final p = context.palette;
     final chat = context.watch<ChatProvider>();
 
-    return Column(
-      children: [
-        _header(p),
-        Expanded(
-          child: chat.hasConversation
-              ? _transcript(p, chat)
-              : _emptyState(p),
-        ),
-        _inputBar(p),
-      ],
+    return LayoutBuilder(
+      builder: (context, c) {
+        final side = sideGutter(context, width: c.maxWidth);
+        return Column(
+          children: [
+            _header(p, side, chat.hasConversation),
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: Motion.of(context, Motion.medium),
+                child: chat.hasConversation
+                    ? KeyedSubtree(
+                        key: const ValueKey('chat'),
+                        child: _transcript(p, chat, side),
+                      )
+                    : KeyedSubtree(
+                        key: const ValueKey('empty'),
+                        child: _emptyState(p, side),
+                      ),
+              ),
+            ),
+            _inputBar(p, side),
+          ],
+        );
+      },
     );
   }
 
-  Widget _header(AppPalette p) {
-    return Container(
+  Widget _header(AppPalette p, double side, bool hasConversation) {
+    return Padding(
       padding: EdgeInsets.fromLTRB(
-        16,
-        MediaQuery.of(context).padding.top + 10,
-        16,
+        side,
+        MediaQuery.paddingOf(context).top + 12,
+        side,
         12,
       ),
-      child: Row(
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [p.primary, p.primaryStrong],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Icon(Icons.forum_rounded, color: p.onPrimary, size: 22),
+      child: PageHeader(
+        light: 'Ask',
+        bold: 'DOTi',
+        icon: Icons.forum_rounded,
+        subtitle: 'Answers about your TB treatment',
+        leading: const _DotiAvatar(size: 44),
+        actions: [
+          AnimatedSwitcher(
+            duration: Motion.of(context, Motion.fast),
+            transitionBuilder: (child, a) =>
+                ScaleTransition(scale: a, child: child),
+            child: hasConversation
+                ? CircleIconButton(
+                    key: const ValueKey('clear'),
+                    icon: Icons.refresh_rounded,
+                    tooltip: 'Clear chat',
+                    onPressed: () => context.read<ChatProvider>().reset(),
+                  )
+                : const SizedBox(key: ValueKey('none'), width: 44, height: 44),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Ask DOTi',
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    color: p.textPrimary,
-                  ),
-                ),
-                Text(
-                  'Answers about your TB treatment',
-                  style: TextStyle(fontSize: 12.5, color: p.textSecondary),
-                ),
-              ],
-            ),
-          ),
-          if (context.watch<ChatProvider>().hasConversation)
-            IconButton(
-              tooltip: 'Clear chat',
-              onPressed: () => context.read<ChatProvider>().reset(),
-              icon: Icon(Icons.refresh_rounded, color: p.textSecondary),
-            ),
         ],
       ),
     );
   }
 
   // Empty state: a short intro + the most common questions to tap.
-  Widget _emptyState(AppPalette p) {
+  Widget _emptyState(AppPalette p, double side) {
     final popular = kFaqEntries.take(6).toList();
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      padding: EdgeInsets.fromLTRB(side, 4, side, 16),
       children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: p.primarySoft,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: p.primaryTint),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.waving_hand_rounded, color: p.primary, size: 20),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Hi! I’m DOTi',
-                    style: TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w700,
-                      color: p.textPrimary,
-                    ),
+        FadeSlideIn(
+          index: 1,
+          child: GlassCard(
+            radius: AppRadius.card,
+            padding: const EdgeInsets.all(18),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                IconCircle(
+                  icon: Icons.waving_hand_rounded,
+                  size: 40,
+                  background: p.primarySoft,
+                  color: p.primary,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Hi! I’m DOTi',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Ask me about your medicines, reminders, side effects, or how to '
+                        'record your dose. Tap a question to start.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.45,
+                          color: p.textBody,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Ask me about your medicines, reminders, side effects, or how to '
-                'record your dose. Tap a question to start.',
-                style: TextStyle(
-                  fontSize: 13,
-                  height: 1.45,
-                  color: p.textBody,
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 22),
+        const FadeSlideIn(index: 2, child: Eyebrow('POPULAR QUESTIONS')),
+        const SizedBox(height: 10),
+        // Two-column grid of question cards; rows keep equal heights.
+        for (var r = 0; r < popular.length; r += 2)
+          FadeSlideIn(
+            index: 3 + r ~/ 2,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: _questionCard(p, popular[r])),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: r + 1 < popular.length
+                          ? _questionCard(p, popular[r + 1])
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
-        ),
-        const SizedBox(height: 18),
-        Text(
-          'POPULAR QUESTIONS',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 1.1,
-            color: p.textTertiary,
-          ),
-        ),
-        const SizedBox(height: 10),
-        ...popular.map((e) => _questionTile(p, e)),
       ],
     );
   }
 
-  Widget _questionTile(AppPalette p, FaqEntry entry) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+  Widget _questionCard(AppPalette p, FaqEntry entry) {
+    return PressableScale(
       child: Material(
         color: p.card,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(AppRadius.xl),
         child: InkWell(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(AppRadius.xl),
           onTap: () => _send(entry.question),
           child: Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: p.border),
+              borderRadius: BorderRadius.circular(AppRadius.xl),
+              border: Border.all(color: p.borderLight),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.help_outline_rounded, size: 19, color: p.primary),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    entry.question,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w500,
-                      color: p.textPrimary,
-                    ),
+                IconCircle(icon: _categoryIcon(entry.category), size: 36),
+                const SizedBox(height: 10),
+                Text(
+                  entry.question,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    height: 1.3,
+                    fontWeight: FontWeight.w600,
+                    color: p.textPrimary,
                   ),
                 ),
-                Icon(Icons.chevron_right_rounded, color: p.textTertiary),
               ],
             ),
           ),
@@ -232,14 +259,21 @@ class _ChatViewState extends State<_ChatView> {
     );
   }
 
-  Widget _transcript(AppPalette p, ChatProvider chat) {
+  Widget _transcript(AppPalette p, ChatProvider chat, double side) {
     return ListView.builder(
       controller: _scroll,
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      padding: EdgeInsets.fromLTRB(side, 4, side, 16),
       itemCount: chat.turns.length,
       itemBuilder: (context, i) {
         final turn = chat.turns[i];
-        return turn.fromUser ? _userBubble(p, turn.text) : _botBubble(p, turn);
+        // Each new message slides in from its own side.
+        return FadeSlideIn(
+          key: ValueKey(i),
+          offset: 10,
+          child: turn.fromUser
+              ? _userBubble(p, turn.text)
+              : _botBubble(p, turn),
+        );
       },
     );
   }
@@ -248,20 +282,36 @@ class _ChatViewState extends State<_ChatView> {
     return Align(
       alignment: Alignment.centerRight,
       child: Container(
-        margin: const EdgeInsets.only(bottom: 12, left: 40),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        margin: const EdgeInsets.only(bottom: 12, left: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
         decoration: BoxDecoration(
-          color: p.primary,
-          borderRadius: const BorderRadius.only(
-            topLeft: Radius.circular(16),
-            topRight: Radius.circular(16),
-            bottomLeft: Radius.circular(16),
-            bottomRight: Radius.circular(4),
+          gradient: LinearGradient(
+            colors: [p.primary, p.brandAction],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
           ),
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(22),
+            topRight: Radius.circular(22),
+            bottomLeft: Radius.circular(22),
+            bottomRight: Radius.circular(6),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: p.primary.withValues(alpha: 0.25),
+              blurRadius: 14,
+              spreadRadius: -6,
+              offset: const Offset(0, 8),
+            ),
+          ],
         ),
         child: Text(
           text,
-          style: TextStyle(color: p.onPrimary, fontSize: 14, height: 1.35),
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 14,
+            height: 1.35,
+          ),
         ),
       ),
     );
@@ -270,106 +320,159 @@ class _ChatViewState extends State<_ChatView> {
   Widget _botBubble(AppPalette p, ChatTurn turn) {
     return Align(
       alignment: Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12, right: 28),
-        child: Column(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 14, right: 24),
+        child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: p.card,
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(16),
-                  topRight: Radius.circular(16),
-                  bottomLeft: Radius.circular(4),
-                  bottomRight: Radius.circular(16),
-                ),
-                border: Border.all(color: p.border),
-              ),
-              child: Text(
-                turn.text,
-                style: TextStyle(
-                  color: p.textBody,
-                  fontSize: 14,
-                  height: 1.45,
-                ),
+            const _DotiAvatar(size: 30),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: p.card,
+                      borderRadius: const BorderRadius.only(
+                        topLeft: Radius.circular(6),
+                        topRight: Radius.circular(22),
+                        bottomLeft: Radius.circular(22),
+                        bottomRight: Radius.circular(22),
+                      ),
+                      border: Border.all(color: p.borderLight),
+                      boxShadow: p.cardShadow,
+                    ),
+                    child: Text(
+                      turn.text,
+                      style: TextStyle(
+                        color: p.textBody,
+                        fontSize: 14,
+                        height: 1.45,
+                      ),
+                    ),
+                  ),
+                  if (turn.answer != null &&
+                      turn.answer!.related.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: turn.answer!.related
+                          .map(
+                            (e) => ActionChip(
+                              label: Text(
+                                e.question,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: p.primaryStrong,
+                                ),
+                              ),
+                              onPressed: () => _send(e.question),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ],
+                ],
               ),
             ),
-            if (turn.answer != null && turn.answer!.related.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: turn.answer!.related
-                    .map(
-                      (e) => ActionChip(
-                        label: Text(
-                          e.question,
-                          style: TextStyle(fontSize: 12, color: p.primary),
-                        ),
-                        backgroundColor: p.primarySoft,
-                        side: BorderSide(color: p.primaryTint),
-                        onPressed: () => _send(e.question),
-                      ),
-                    )
-                    .toList(),
-              ),
-            ],
           ],
         ),
       ),
     );
   }
 
-  Widget _inputBar(AppPalette p) {
-    return Container(
+  /// Floating pill input. It sits above the floating nav bar (the shell adds
+  /// the bar's height to the bottom padding) and the nav hides while typing.
+  Widget _inputBar(AppPalette p, double side) {
+    return Padding(
       padding: EdgeInsets.fromLTRB(
-        12,
-        10,
-        12,
-        MediaQuery.of(context).padding.bottom + 10,
+        side - 4,
+        6,
+        side - 4,
+        MediaQuery.paddingOf(context).bottom + 10,
       ),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
+        decoration: BoxDecoration(
+          color: p.card,
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+          border: Border.all(color: p.borderLight),
+          boxShadow: p.floatingShadow,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _input,
+                textInputAction: TextInputAction.send,
+                onSubmitted: (_) => _send(),
+                decoration: InputDecoration(
+                  hintText: 'Ask a question…',
+                  filled: true,
+                  fillColor: p.subtle,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 13,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    borderSide: BorderSide.none,
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    borderSide: BorderSide.none,
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    borderSide: BorderSide(color: p.primary, width: 1.4),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            CircleIconButton(
+              icon: Icons.send_rounded,
+              tooltip: 'Send',
+              tone: CircleTone.primary,
+              size: 48,
+              onPressed: () => _send(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// DOTi's little avatar: a glossy green orb with a chat glyph.
+class _DotiAvatar extends StatelessWidget {
+  final double size;
+
+  const _DotiAvatar({required this.size});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Container(
+      width: size,
+      height: size,
       decoration: BoxDecoration(
-        color: p.card,
-        border: Border(top: BorderSide(color: p.border)),
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          center: const Alignment(-0.4, -0.5),
+          colors: [p.primaryTint, p.primary, p.brandAction],
+          stops: const [0, 0.55, 1],
+        ),
+        boxShadow: p.cardShadow,
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: TextField(
-              controller: _input,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) => _send(),
-              decoration: InputDecoration(
-                hintText: 'Ask a question…',
-                filled: true,
-                fillColor: p.subtle,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(24),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Material(
-            color: p.primary,
-            shape: const CircleBorder(),
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: () => _send(),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Icon(Icons.send_rounded, color: p.onPrimary, size: 22),
-              ),
-            ),
-          ),
-        ],
+      child: Icon(
+        Icons.auto_awesome_rounded,
+        color: Colors.white,
+        size: size * 0.46,
       ),
     );
   }

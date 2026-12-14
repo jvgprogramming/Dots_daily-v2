@@ -47,21 +47,28 @@ class ApiService {
   /// client — otherwise a dose logged from the app would be sent unauthenticated.
   static final ApiService shared = ApiService._();
 
+  /// Port `php artisan serve` listens on.
+  static const int devPort = 8000;
+
   /// Default backend URL based on the current platform. Only used when
   /// `API_BASE_URL` is not supplied via `--dart-define`.
-  /// - Android (phone or emulator) uses the dev PC's LAN IP ([_devLanHost]).
-  /// - iOS simulator uses 127.0.0.1 (localhost).
-  /// - Real devices: pass `--dart-define=API_BASE_URL=...` with either the host
-  ///   machine's LAN IP, or `http://127.0.0.1:8000/api/v1` combined with
-  ///   `adb reverse tcp:8000 tcp:8000`.
-  /// Dev PC's LAN IP, used by plain `flutter run` on Android (real phones and
-  /// emulators can both reach it). Update when your network changes (ipconfig).
-  static const String _devLanHost = '192.168.254.148';
-
+  ///
+  /// - Android (USB phone or emulator) uses 127.0.0.1 through **adb reverse**:
+  ///   `adb reverse tcp:8000 tcp:8000` makes the phone's own port 8000 forward
+  ///   over USB to port 8000 on the dev PC, where the Laravel backend runs.
+  ///   No Wi-Fi, LAN IP or firewall rule needed, and it keeps working when the
+  ///   PC's IP changes. Run `tool/adb_reverse.ps1` (or `.sh`) once per
+  ///   connection — the mapping is lost when the cable is unplugged or adb
+  ///   restarts.
+  /// - iOS simulator shares the Mac's network, so 127.0.0.1 works directly.
+  /// - Over Wi-Fi instead: pass
+  ///   `--dart-define=API_BASE_URL=http://<PC LAN IP>:8000/api/v1`, serve with
+  ///   `php artisan serve --host=0.0.0.0`, and add that IP to
+  ///   `android/app/src/main/res/xml/network_security_config.xml`.
   static String get defaultBaseUrl {
     try {
       if (Platform.isAndroid) {
-        return 'http://$_devLanHost:8000/api/v1';
+        return 'http://127.0.0.1:$devPort/api/v1';
       }
       if (Platform.isIOS) {
         return 'http://127.0.0.1:8000/api/v1';

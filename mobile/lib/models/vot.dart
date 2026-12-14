@@ -96,16 +96,18 @@ class VotStatusText {
   VotStatusText._();
 
   static String label(String? status) => switch (status) {
-        'awaiting_proof' => 'Proof needed',
+        'awaiting_proof' => 'Video not received',
         'pending' => 'Waiting for nurse review',
         'verified' => 'Verified by your nurse',
-        'rejected' => 'Proof not accepted',
-        'resubmission_required' => 'Please record again',
+        'rejected' => 'Not verified by nurse',
+        'resubmission_required' => 'Not verified by nurse',
         _ => 'Logged',
       };
 
-  /// Statuses where the patient can (and should) send new proof.
-  static bool needsNewProof(String? status) =>
+  /// Statuses where the dose is on file but not verified, so it is held out
+  /// of adherence until the nurse clears it. A dose is never recorded twice
+  /// (the medicine may already have been taken), so this is informational.
+  static bool isUnverified(String? status) =>
       status == 'awaiting_proof' ||
       status == 'rejected' ||
       status == 'resubmission_required';

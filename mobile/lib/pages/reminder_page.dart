@@ -6,6 +6,15 @@ import 'package:provider/provider.dart';
 import '../providers/medications_provider.dart';
 import '../services/notification_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/charts/chart_card.dart';
+import '../widgets/charts/day_timeline.dart';
+import '../widgets/charts/progress_ring.dart';
+import '../widgets/layout/page_header.dart';
+import '../widgets/layout/responsive.dart';
+import '../widgets/motion.dart';
+import '../widgets/ui/buttons.dart';
+import '../widgets/ui/editorial.dart';
+import '../widgets/ui/surfaces.dart';
 import 'alarm_demo_page.dart';
 
 /// TB patients take all of their medicines together, once a day — so instead
@@ -25,6 +34,9 @@ class _ReminderPageState extends State<ReminderPage> {
   TimeOfDay _time = const TimeOfDay(hour: 9, minute: 0);
   bool _enabled = true;
   bool _saving = false;
+
+  /// Bumped after a clean save so the button flashes its checkmark.
+  int _savedTick = 0;
   Timer? _clock;
 
   /// Lock-screen (full-screen intent) alarm access: null = not checked yet,
@@ -73,105 +85,234 @@ class _ReminderPageState extends State<ReminderPage> {
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: ListView(
-        // Clears the notch with half the extra space the home hero gets.
-        padding: EdgeInsets.fromLTRB(
-          16,
-          MediaQuery.of(context).padding.top + 8,
-          16,
-          28,
-        ),
+      body: PageScroll(
         children: [
           _buildHeader(),
-          const SizedBox(height: 16),
-          _buildPermissionCard(),
-          const SizedBox(height: 12),
-          _buildTimeCard(),
-          const SizedBox(height: 12),
-          _buildEnabledCard(),
-          const SizedBox(height: 18),
-          _buildSaveButton(),
+          const SizedBox(height: AppSpace.md + 2),
+          FadeSlideIn(index: 2, child: _buildHero()),
+          const SizedBox(height: AppSpace.md),
+          FadeSlideIn(index: 3, child: _buildTimelineCard()),
+          const SizedBox(height: AppSpace.sm),
+          FadeSlideIn(index: 4, child: _buildPermissionCard()),
+          const SizedBox(height: AppSpace.sm),
+          FadeSlideIn(index: 5, child: _buildEnabledCard()),
+          const SizedBox(height: AppSpace.lg),
+          FadeSlideIn(index: 6, child: _buildSaveButton()),
           const SizedBox(height: 10),
-          _buildDemoButton(),
-          const SizedBox(height: 22),
-          _buildMedicinesCard(meds),
+          FadeSlideIn(index: 6, child: _buildDemoButton()),
+          const SizedBox(height: AppSpace.lg),
+          FadeSlideIn(index: 7, child: _buildMedicinesCard(meds)),
         ],
       ),
     );
   }
 
   Widget _buildHeader() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: AppColors.primaryGradient,
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+    return PageHeader(
+      eyebrow: 'DAILY MEDICATION REMINDER',
+      light: 'Daily',
+      bold: 'Reminder',
+      icon: Icons.alarm_on_rounded,
+      actions: [
+        CircleIconButton(
+          icon: Icons.play_arrow_rounded,
+          tooltip: 'See how your alarm works',
+          onPressed: _openDemo,
         ),
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.primary.withValues(alpha: 0.25),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
+      ],
+    );
+  }
+
+  /// The reminder time (tap to change) with a countdown ring to the next ring.
+  Widget _buildHero() {
+    final p = context.palette;
+    final remaining = _nextOccurrence().difference(DateTime.now());
+    // How far through the 24h wait we are: the ring fills as the alarm nears.
+    final elapsed = _enabled
+        ? (1 - remaining.inMinutes / (24 * 60)).clamp(0.0, 1.0)
+        : 0.0;
+
+    return PrimaryPanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
-            children: [
-              Icon(Icons.alarm_on_rounded, color: Colors.white, size: 20),
-              SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'DAILY MEDICATION REMINDER',
-                  style: TextStyle(
-                    color: Colors.white70,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.1,
+          Semantics(
+            button: true,
+            label: 'Reminder time ${_fmt(_time)}. ${_nextLabel()}. '
+                'Tap to choose a different time.',
+            excludeSemantics: true,
+            child: InkWell(
+              onTap: _pickTime,
+              borderRadius: BorderRadius.circular(AppRadius.xl),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Eyebrow(
+                          'REMIND ME AT',
+                          color: Colors.white.withValues(alpha: 0.78),
+                        ),
+                        const SizedBox(height: 6),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: AnimatedSwitcher(
+                            duration: Motion.of(context, Motion.medium),
+                            transitionBuilder: (child, a) => FadeTransition(
+                              opacity: a,
+                              child: SlideTransition(
+                                position: Tween(
+                                  begin: const Offset(0, 0.25),
+                                  end: Offset.zero,
+                                ).animate(a),
+                                child: child,
+                              ),
+                            ),
+                            child: Text(
+                              _fmt(_time),
+                              key: ValueKey(_fmt(_time)),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 44,
+                                height: 1.0,
+                                fontWeight: FontWeight.w300,
+                                letterSpacing: -1,
+                                fontFeatures: AppType.tabular,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.edit_rounded,
+                              size: 14,
+                              color: Colors.white.withValues(alpha: 0.8),
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                'Tap to choose a different time',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.white.withValues(alpha: 0.8),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 12),
+                  RevealOnView(
+                    builder: (context, visible) => ProgressRing(
+                      value: elapsed,
+                      size: 104,
+                      stroke: 10,
+                      run: visible,
+                      color: Colors.white,
+                      colorEnd: p.primaryTint,
+                      track: Colors.white.withValues(alpha: 0.18),
+                      knob: false,
+                      center: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.notifications_active_rounded,
+                            color: Colors.white,
+                            size: 18,
+                          ),
+                          const SizedBox(height: 2),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                _countdownShort(remaining),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                  fontFeatures: AppType.tabular,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Text(
-            _fmt(_time),
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 42,
-              height: 1.0,
-              fontWeight: FontWeight.w300,
-              fontFeatures: [FontFeature.tabularFigures()],
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            _nextLabel(),
-            style: const TextStyle(color: Colors.white70, fontSize: 13),
           ),
           const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(12),
+          PulseOnChange(
+            trigger: _nextLabel(),
+            child: StatusChip(
+              label: _nextLabel(),
+              icon: Icons.schedule_rounded,
+              color: Colors.white,
+              background: Colors.white.withValues(alpha: 0.16),
             ),
-            child: const Text(
-              'Take your medicine once a day, on an empty stomach — before eating anything.',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 12.5,
-                height: 1.4,
-              ),
+          ),
+          const SizedBox(height: 12),
+          GlassCard(
+            tone: GlassTone.onPrimary,
+            radius: AppRadius.lg,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.restaurant_rounded,
+                  size: 16,
+                  color: Colors.white,
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text(
+                    'Take your medicine once a day, on an empty stomach — before eating anything.',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 12.5,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// "3h 20m" / "45m" for the ring center.
+  String _countdownShort(Duration d) {
+    if (!_enabled) return 'Off';
+    final h = d.inHours;
+    final m = d.inMinutes % 60;
+    return h >= 1 ? '${h}h ${m.toString().padLeft(2, '0')}m' : '${m}m';
+  }
+
+  /// Today on a 24h track: the reminder pinned at its time, and a "now" line
+  /// that moves with the screen's clock tick.
+  Widget _buildTimelineCard() {
+    return ChartCard(
+      title: 'Your day',
+      unit: '24 hours',
+      summary: _enabled
+          ? 'Reminder at ${_fmt(_time)} · ${_nextLabel()}'
+          : 'Reminder is turned off',
+      chart: (context, visible) => DayTimeline(
+        reminderMinutes: _time.hour * 60 + _time.minute,
+        reminderLabel: _fmt(_time),
+        now: DateTime.now(),
+        run: visible,
       ),
     );
   }
@@ -180,55 +321,38 @@ class _ReminderPageState extends State<ReminderPage> {
   /// which Android 14+ ships OFF. This card makes the state explicit instead
   /// of relying on a one-shot prompt the user can dismiss or never see.
   Widget _buildPermissionCard() {
+    final p = context.palette;
     final granted = _fsiAllowed;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: granted == false
-            ? AppColors.amber.withValues(alpha: 0.12)
-        : AppColors.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: granted == false
-              ? AppColors.amber.withValues(alpha: 0.45)
-              : AppColors.border,
-        ),
-      ),
+    final blocked = granted == false;
+
+    return SurfaceCard(
+      radius: AppRadius.card,
+      color: blocked ? p.warningBg : null,
+      borderColor: blocked ? p.warning.withValues(alpha: 0.45) : null,
+      padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
       child: Row(
         children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: (granted == false ? AppColors.amber : AppColors.primary)
-                  .withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(19),
+          PulseOnChange(
+            trigger: granted,
+            child: IconCircle(
+              icon: blocked ? Icons.lock_clock : Icons.alarm_on_rounded,
+              size: 42,
+              color: blocked ? p.warning : p.primaryStrong,
+              background: blocked ? p.card : p.primarySoft,
             ),
-            child: _fsiAsking
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Icon(
-                    granted == false
-                        ? Icons.lock_clock
-                        : Icons.alarm_on_rounded,
-                    size: 19,
-                    color: granted == false
-                        ? AppColors.amber
-                        : AppColors.primary,
-                  ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'Lock-screen alarm access',
-                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: p.textPrimary,
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -237,65 +361,21 @@ class _ReminderPageState extends State<ReminderPage> {
                       : granted == true
                           ? 'Allowed — the alarm covers the lock screen.'
                           : 'Let the alarm ring over your lock screen, like a real alarm.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: AppColors.mutedForeground,
-                  ),
+                  style: TextStyle(fontSize: 12, height: 1.35, color: p.textSecondary),
                 ),
               ],
             ),
           ),
-          TextButton(
-            onPressed: _fsiAsking ? null : _ensureLockScreenPermission,
-            child: Text(granted == false ? 'Allow' : 'Check'),
+          const SizedBox(width: 8),
+          PillButton(
+            expand: false,
+            height: 40,
+            variant: blocked ? PillVariant.primary : PillVariant.secondary,
+            label: granted == false ? 'Allow' : 'Check',
+            busy: _fsiAsking,
+            onPressed: _ensureLockScreenPermission,
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildTimeCard() {
-    return GestureDetector(
-      onTap: _pickTime,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 20),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: AppColors.primary.withValues(alpha: 0.25)),
-        ),
-        child: Column(
-          children: [
-            Text(
-              'REMIND ME AT',
-              style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.2,
-                color: AppColors.mutedForeground,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              _fmt(_time),
-              style: const TextStyle(
-                fontSize: 46,
-                fontWeight: FontWeight.w300,
-                color: AppColors.foreground,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Tap to choose a different time',
-              style: TextStyle(
-                fontSize: 11.5,
-                color: AppColors.mutedForeground,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -305,46 +385,40 @@ class _ReminderPageState extends State<ReminderPage> {
   /// toggle that would let the alarm be silenced in one tap. The dose itself
   /// can still be taken any time that day.
   Widget _buildEnabledCard() {
-    return Container(
+    final p = context.palette;
+    return SurfaceCard(
+      radius: AppRadius.card,
+      color: p.primarySoft.withValues(alpha: 0.6),
+      borderColor: p.primaryTint,
+      elevation: Elevation.flat,
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppColors.primary.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.primary.withValues(alpha: 0.18)),
-      ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(19),
-            ),
-            child: const Icon(
-              Icons.event_repeat_rounded,
-              size: 19,
-              color: AppColors.primary,
-            ),
+          IconCircle(
+            icon: Icons.event_repeat_rounded,
+            size: 42,
+            background: p.card,
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'Every day — your daily dose',
-                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: p.textPrimary,
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   'Your TB medicines must be taken daily, so this reminder '
                   'always stays on. Take the dose on an empty stomach, '
                   'before eating anything. You can change the time above.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: AppColors.mutedForeground,
-                  ),
+                  style: TextStyle(fontSize: 12, height: 1.4, color: p.textSecondary),
                 ),
               ],
             ),
@@ -355,111 +429,77 @@ class _ReminderPageState extends State<ReminderPage> {
   }
 
   Widget _buildSaveButton() {
-    return SizedBox(
-      width: double.infinity,
-      height: 54,
-      child: FilledButton.icon(
-        onPressed: _saving ? null : _save,
-        icon: _saving
-            ? const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Colors.white,
-                ),
-              )
-            : const Icon(Icons.check_rounded),
-        label: Text(
-          _saving ? 'Saving…' : 'Save reminder',
-          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-        ),
-        style: FilledButton.styleFrom(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-        ),
-      ),
+    return PillButton(
+      label: _saving ? 'Saving…' : 'Save reminder',
+      icon: Icons.check_rounded,
+      leadingIcon: true,
+      busy: _saving,
+      successTick: _savedTick,
+      onPressed: _save,
     );
   }
 
+  void _openDemo() => Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => const AlarmDemoPage()));
+
   Widget _buildDemoButton() {
-    return SizedBox(
-      width: double.infinity,
+    return PillButton(
+      variant: PillVariant.ghost,
       height: 50,
-      child: OutlinedButton.icon(
-        onPressed: () => Navigator.of(
-          context,
-        ).push(MaterialPageRoute(builder: (_) => const AlarmDemoPage())),
-        icon: const Icon(Icons.play_circle_outline_rounded),
-        label: const Text(
-          'See how your alarm works',
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-        ),
-        style: OutlinedButton.styleFrom(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-        ),
-      ),
+      leadingIcon: true,
+      icon: Icons.play_circle_outline_rounded,
+      label: 'See how your alarm works',
+      onPressed: _openDemo,
     );
   }
 
   Widget _buildMedicinesCard(MedicationsProvider meds) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.border),
-      ),
+    final p = context.palette;
+    return SurfaceCard(
+      radius: AppRadius.card,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'Medicine in this reminder',
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: p.textPrimary,
+            ),
           ),
           const SizedBox(height: 4),
           Text(
             'Taken once a day, around your reminder time.',
-            style: TextStyle(fontSize: 12, color: AppColors.mutedForeground),
+            style: TextStyle(fontSize: 12.5, color: p.textSecondary),
           ),
-          const SizedBox(height: 12),
-          ...meds.medications.map(
-            (m) => Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(
-                children: [
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: AppColors.primary.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Icon(
-                      Icons.medication_rounded,
-                      size: 17,
-                      color: AppColors.primary,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      m.name,
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w500,
+          const SizedBox(height: 14),
+          for (var i = 0; i < meds.medications.length; i++)
+            FadeSlideIn(
+              index: 8 + i,
+              offset: 8,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  children: [
+                    IconCircle(icon: Icons.medication_rounded, size: 36),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        meds.medications[i].name,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: p.textPrimary,
+                        ),
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -473,15 +513,21 @@ class _ReminderPageState extends State<ReminderPage> {
         '${t.hour >= 12 ? 'PM' : 'AM'}';
   }
 
+  /// Whether today's dose is already recorded — then nothing rings today.
+  /// (`listen: false` so it is safe inside build; build already watches.)
+  bool get _doneToday =>
+      Provider.of<MedicationsProvider>(context, listen: false).hasTakenToday;
+
   DateTime _nextOccurrence() {
     final now = DateTime.now();
     var next = DateTime(now.year, now.month, now.day, _time.hour, _time.minute);
-    if (!next.isAfter(now)) next = next.add(const Duration(days: 1));
+    if (_doneToday || !next.isAfter(now)) next = next.add(const Duration(days: 1));
     return next;
   }
 
   String _nextLabel() {
     if (!_enabled) return 'Reminder is turned off';
+    if (_doneToday) return 'Dose recorded today · next alarm tomorrow';
     final diff = _nextOccurrence().difference(DateTime.now());
     final hours = diff.inHours;
     final minutes = diff.inMinutes % 60;
@@ -548,7 +594,12 @@ class _ReminderPageState extends State<ReminderPage> {
       if (!_enabled) {
         _showSnack('Daily reminder turned off');
       } else if (fsiGranted) {
-        _showSnack('Reminder saved for ${_fmt(_time)} every day');
+        setState(() => _savedTick++);
+        _showSnack(
+          _doneToday
+              ? 'Reminder saved for ${_fmt(_time)} — starting tomorrow, since today’s dose is recorded'
+              : 'Reminder saved for ${_fmt(_time)} every day',
+        );
       } else {
         _showSnack(
           'Reminder saved — but lock-screen alarms are blocked, so it will '
@@ -577,6 +628,8 @@ class _ReminderPageState extends State<ReminderPage> {
       hour: time.hour,
       minute: time.minute,
       payload: 'alarm:${MedicationsProvider.reminderId}',
+      // Today's dose is recorded: no alarm today, even at a later time.
+      skipToday: _doneToday,
     );
   }
 
@@ -584,7 +637,7 @@ class _ReminderPageState extends State<ReminderPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
-        backgroundColor: error ? AppColors.destructive : AppColors.emerald,
+        backgroundColor: error ? context.palette.danger : context.palette.success,
       ),
     );
   }

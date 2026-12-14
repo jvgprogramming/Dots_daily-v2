@@ -167,21 +167,23 @@ class VotService
         return $submission;
     }
 
-    /** One live proof per dose: a new one only after a rejection or a request. */
+    /**
+     * One proof per dose, and it is final. The patient has already swallowed
+     * the medicine on camera, so asking them to record again would mean a
+     * second intake — a recording the nurse could not verify stays on file as
+     * it is, and the nurse follows up with the patient instead.
+     */
     private function assertCanSubmit(?VotSubmission $latest): void
     {
         if (! $latest) {
             return;
         }
 
-        if (in_array($latest->status, [VotSubmission::STATUS_PENDING, VotSubmission::STATUS_VERIFIED], true)) {
-            throw new VotException('Proof for this dose has already been submitted.', 409);
+        if ($latest->status === VotSubmission::STATUS_REJECTED) {
+            throw new VotException('This dose was already recorded and your nurse could not verify it. It cannot be recorded again — please contact your nurse.', 409);
         }
 
-        if ($latest->status === VotSubmission::STATUS_REJECTED
-            && ! AppSettings::bool('vot.allow_resubmit_after_reject')) {
-            throw new VotException('The proof for this dose was rejected. Please contact your nurse.', 409);
-        }
+        throw new VotException('Proof for this dose has already been submitted.', 409);
     }
 
     // ─────────────────────────────────────────────────────────────────
@@ -213,42 +215,35 @@ class VotService
         return ['submission' => $submission, 'stock_deducted' => $deducted];
     }
 
-    public function reject(VotSubmission $submission, User $by, string $reason): VotSubmission
+    public function reject(VotSubmission $submission, User $by, ?string $reason = null): VotSubmission
     {
+        $reason = self::note($reason);
         DB::transaction(function () use ($submission, $by, $reason) {
             $this->lockPending($submission);
             $this->decide($submission, VotSubmission::STATUS_REJECTED, $by, $reason);
             $submission->medicationLog->fill(['verification_status' => 'rejected'])->save();
         });
 
-        $canRetry = AppSettings::bool('vot.allow_resubmit_after_reject');
+        // The dose can't be recorded again (the medicine was already taken on
+        // camera), so the patient is pointed to their nurse, not the camera.
         $this->notifyPatient(
             $submission,
             'vot.rejected',
-            'Proof not accepted',
-            'Your proof for '.$this->doseLabel($submission)." was not accepted: {$reason}"
-                .($canRetry ? ' You can record a new one from the app.' : ' Please contact your nurse.'),
+            'Dose could not be verified',
+            'Your nurse could not verify your recording for '.$this->doseLabel($submission)
+                .($reason !== null ? ": {$reason}" : '.')
+                .' Please contact your nurse if you took your medicine.',
         );
 
         return $submission;
     }
 
-    public function requestResubmission(VotSubmission $submission, User $by, string $reason): VotSubmission
+    /** The reviewer's optional note, or null when left blank. */
+    private static function note(?string $reason): ?string
     {
-        DB::transaction(function () use ($submission, $by, $reason) {
-            $this->lockPending($submission);
-            $this->decide($submission, VotSubmission::STATUS_RESUBMISSION_REQUESTED, $by, $reason);
-            $submission->medicationLog->fill(['verification_status' => 'resubmission_required'])->save();
-        });
+        $reason = trim((string) $reason);
 
-        $this->notifyPatient(
-            $submission,
-            'vot.resubmission_requested',
-            'Please record your dose again',
-            'Your nurse needs a new recording for '.$this->doseLabel($submission).": {$reason}",
-        );
-
-        return $submission;
+        return $reason === '' ? null : $reason;
     }
 
     /** Re-read under a row lock so two nurses cannot both decide one proof. */

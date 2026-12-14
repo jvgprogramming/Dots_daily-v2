@@ -50,9 +50,9 @@ void main() {
     expect(log.verificationStatus, 'resubmission_required');
     expect(log.reviewReason, 'Video cut off before swallowing.');
     expect(log.scheduledDate, '2026-11-16');
-    expect(VotStatusText.needsNewProof(log.verificationStatus), isTrue);
-    expect(VotStatusText.needsNewProof('pending'), isFalse);
-    expect(VotStatusText.needsNewProof('verified'), isFalse);
+    expect(VotStatusText.isUnverified(log.verificationStatus), isTrue);
+    expect(VotStatusText.isUnverified('pending'), isFalse);
+    expect(VotStatusText.isUnverified('verified'), isFalse);
   });
 
   test('a proof queued offline survives a restart', () {

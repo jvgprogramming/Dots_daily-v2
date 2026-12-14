@@ -40,14 +40,15 @@ import type {
   AdherenceDay,
 } from "@/lib/types";
 
+// Same day categories as the patient's app calendar.
 const ADHERENCE_FILTERS = [
-  { value: "all", label: "All adherence" },
+  { value: "all", label: "All days" },
   { value: "taken", label: "Taken" },
-  { value: "pending", label: "Pending" },
+  { value: "review", label: "Awaiting nurse review" },
+  { value: "attention", label: "Needs attention" },
   { value: "missed", label: "Missed" },
-  { value: "late", label: "Late" },
-  { value: "not_recorded", label: "Not recorded" },
 ] as const;
+type AdherenceFilter = (typeof ADHERENCE_FILTERS)[number]["value"];
 
 // ─── Date helpers (all local-time ISO YYYY-MM-DD) ───
 function toISO(d: Date): string {
@@ -140,7 +141,7 @@ export default function MonitoringPage() {
   const [anchorDate, setAnchorDate] = useState(todayISO);
   const [view, setView] = useState<"month" | "week">("month");
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<"all" | "taken" | "pending" | "missed" | "late" | "not_recorded">("all");
+  const [statusFilter, setStatusFilter] = useState<AdherenceFilter>("all");
 
   // ── Patient picker callbacks (picker loads registered patients itself) ──
   const handleSelectPatient = useCallback((p: PatientListItem) => {
@@ -201,20 +202,12 @@ export default function MonitoringPage() {
     [data]
   );
 
-  // ── Adherence status filter applies to the calendar grid ──
+  // ── Status filter: days of other kinds are shown blank in the grid ──
   const filteredAdherence = useMemo(() => {
     if (statusFilter === "all") return adherenceByDate;
     const filtered = new Map<string, AdherenceDay>();
     adherenceByDate.forEach((day, iso) => {
-      const has =
-        statusFilter === "not_recorded"
-          ? !adherenceByDate.has(iso) || (day.total_doses === 0 && !day.daily_monitoring_recorded)
-          : day[statusFilter] > 0;
-      // For not_recorded, also include days with no adherence entry at all —
-      // handled implicitly since the grid derives status from the map.
-      if (statusFilter === "not_recorded" ? day.total_doses > 0 && day.taken === 0 && day.late === 0 : has) {
-        filtered.set(iso, day);
-      }
+      if (day.status === statusFilter) filtered.set(iso, day);
     });
     return filtered;
   }, [adherenceByDate, statusFilter]);
@@ -232,7 +225,6 @@ export default function MonitoringPage() {
       }
     : null;
 
-  const selectedDay = selectedDate ? filteredAdherence.get(selectedDate) ?? adherenceByDate.get(selectedDate) : undefined;
   const selectedMonitoring = selectedDate ? monitoringByDate.get(selectedDate) : undefined;
 
   return (
@@ -348,21 +340,25 @@ export default function MonitoringPage() {
 
           {/* ── Summary cards ── */}
           <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 sm:gap-4 lg:grid-cols-2 xl:grid-cols-4">
+            {/* Same full-course figure the patient sees in the app; the tone
+                (and the risk banner) follow adherence to date. */}
             <SummaryCard
               icon={TrendingUp}
               label="Adherence Rate"
               value={summary?.adherence_rate != null ? `${summary.adherence_rate}%` : "—"}
-              sub={`${summary?.days_taken ?? 0} of ${summary?.scheduled_days ?? 0} expected days taken${
-                (summary?.pending ?? 0) > 0 ? ` · ${summary?.pending ?? 0} awaiting verification` : ""
+              sub={`${summary?.days_taken ?? 0} of ${summary?.scheduled_days ?? 0} course days taken${
+                summary?.to_date_rate != null ? ` · ${summary.to_date_rate}% to date` : ""
               }`}
-              tone={summary?.adherence_rate != null && summary.adherence_rate < highBelow ? "danger" : summary?.adherence_rate != null && summary.adherence_rate < watchBelow ? "warning" : "success"}
+              tone={summary?.to_date_rate != null && summary.to_date_rate < highBelow ? "danger" : summary?.to_date_rate != null && summary.to_date_rate < watchBelow ? "warning" : "success"}
             />
             <SummaryCard
               icon={AlertTriangle}
-              label="Missed Doses"
-              value={String(summary?.missed ?? 0)}
-              sub={`${summary?.late ?? 0} late`}
-              tone={(summary?.missed ?? 0) > 0 ? "warning" : "default"}
+              label={view === "week" ? "Missed This Week" : "Missed This Month"}
+              value={`${summary?.range_missed_days ?? 0} ${summary?.range_missed_days === 1 ? "day" : "days"}`}
+              sub={`${summary?.range_attention_days ?? 0} need attention · ${summary?.range_review_days ?? 0} awaiting review${
+                summary?.today_due ? " · today's dose still due" : ""
+              }`}
+              tone={(summary?.range_missed_days ?? 0) > 0 ? "warning" : "default"}
             />
             <SummaryCard
               icon={Target}

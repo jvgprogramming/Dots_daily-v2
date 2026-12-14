@@ -5,8 +5,9 @@ namespace App\Http\Requests;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
- * A nurse's decision on a proof. Verifying takes optional notes; rejecting or
- * asking for new proof must say why — the patient is shown that reason.
+ * A nurse's decision on a proof. Every decision takes an optional note;
+ * when one is given for a rejection or a request for new proof, the patient
+ * is shown it.
  */
 class ReviewVotSubmissionRequest extends FormRequest
 {
@@ -17,17 +18,9 @@ class ReviewVotSubmissionRequest extends FormRequest
 
     public function rules(): array
     {
-        $needsReason = $this->route()?->getActionMethod() !== 'verify';
-
+        // A note is optional for every decision; when given, the patient sees it.
         return [
-            'reason' => [$needsReason ? 'required' : 'nullable', 'string', 'max:500'],
-        ];
-    }
-
-    public function messages(): array
-    {
-        return [
-            'reason.required' => 'Please give a reason — the patient will see it.',
+            'reason' => ['nullable', 'string', 'max:500'],
         ];
     }
 }

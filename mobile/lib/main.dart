@@ -3,6 +3,11 @@ import 'package:provider/provider.dart';
 import 'services/notification_service.dart';
 import 'theme/app_theme.dart';
 import 'widgets/motion.dart';
+import 'widgets/layout/auth_backdrop.dart';
+import 'widgets/layout/floating_nav_bar.dart';
+import 'widgets/ui/buttons.dart';
+import 'widgets/ui/editorial.dart';
+import 'widgets/ui/surfaces.dart';
 import 'providers/auth_provider.dart';
 import 'providers/medications_provider.dart';
 import 'pages/dashboard_page.dart';
@@ -225,8 +230,16 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     ),
   ];
 
+  /// Direction of the last tab change (-1 left, 1 right), so the new tab
+  /// slides in from the side it lives on.
+  int _direction = 0;
+
   void _onTabTapped(int index) {
-    setState(() => _currentIndex = index);
+    if (index == _currentIndex) return;
+    setState(() {
+      _direction = index > _currentIndex ? 1 : -1;
+      _currentIndex = index;
+    });
   }
 
   /// Push a full-screen page above the tab shell (with its own back button).
@@ -271,47 +284,48 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
 
     return Scaffold(
       backgroundColor: palette.background,
-      // Reserve space for the footer navigation bar so it never covers the
-      // last items of a page.
-      extendBody: false,
-      // AnimatedSwitcher cross-fades whenever its child's key changes, so
-      // keying each tab by its index animates tab changes.
-      body: AnimatedSwitcher(
-        duration: Motion.reduced(context) ? Duration.zero : Motion.medium,
-        switchInCurve: Motion.emphasized,
-        switchOutCurve: Curves.easeIn,
-        transitionBuilder: (child, animation) => FadeTransition(
-          opacity: animation,
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0, 0.015),
-              end: Offset.zero,
-            ).animate(animation),
-            child: child,
+      // Pages scroll under the floating glass nav bar. With extendBody the
+      // Scaffold adds the bar's height to the body's bottom padding, so every
+      // page can still scroll its last item clear of the bar.
+      extendBody: true,
+      body: PageBackdrop(
+        // AnimatedSwitcher cross-fades whenever its child's key changes, so
+        // keying each tab by its index animates tab changes: a fade plus a
+        // 12px slide in the direction of travel.
+        child: AnimatedSwitcher(
+          duration: Motion.reduced(context) ? Duration.zero : Motion.medium,
+          switchInCurve: Motion.emphasized,
+          switchOutCurve: Curves.easeIn,
+          layoutBuilder: (current, previous) => Stack(
+            children: [...previous, ?current],
+          ),
+          transitionBuilder: (child, animation) {
+            final incoming = child.key == ValueKey(_currentIndex);
+            final dx = 12.0 * _direction * (incoming ? 1 : -1);
+            return FadeTransition(
+              opacity: animation,
+              child: AnimatedBuilder(
+                animation: animation,
+                child: child,
+                builder: (context, child) => Transform.translate(
+                  offset: Offset(dx * (1 - animation.value), 0),
+                  child: child,
+                ),
+              ),
+            );
+          },
+          child: KeyedSubtree(
+            key: ValueKey(_currentIndex),
+            child: _buildTab(_tabs[_currentIndex].$1),
           ),
         ),
-        child: KeyedSubtree(
-          key: ValueKey(_currentIndex),
-          child: _buildTab(_tabs[_currentIndex].$1),
-        ),
       ),
-      bottomNavigationBar: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: palette.borderLight)),
-        ),
-        child: NavigationBar(
-          selectedIndex: _currentIndex,
-          onDestinationSelected: _onTabTapped,
-          animationDuration: Motion.medium,
-          destinations: [
-            for (final tab in _tabs)
-              NavigationDestination(
-                icon: Icon(tab.$3),
-                selectedIcon: Icon(tab.$4),
-                label: tab.$2,
-              ),
-          ],
-        ),
+      bottomNavigationBar: FloatingNavBar(
+        index: _currentIndex,
+        onSelect: _onTabTapped,
+        items: [
+          for (final tab in _tabs) NavItem(tab.$2, tab.$3, tab.$4),
+        ],
       ),
     );
   }
@@ -440,156 +454,119 @@ class _LoginPageState extends State<LoginPage> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final topInset = MediaQuery.paddingOf(context).top;
 
     return Scaffold(
       backgroundColor: p.background,
-      body: Stack(
-        children: [
-          // Deep green band across the top, like the portal's hero areas.
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: MediaQuery.of(context).size.height * 0.42,
-            child: Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: p.heroGradient,
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: const BorderRadius.vertical(
-                  bottom: Radius.circular(36),
-                ),
-              ),
-            ),
-          ),
-          const Positioned(top: -60, right: -40, child: _GlowCircle(size: 180)),
-          const Positioned(top: 120, left: -50, child: _GlowCircle(size: 120)),
-          SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      FadeSlideIn(child: _buildLogo()),
-                      const SizedBox(height: 20),
-                      const FadeSlideIn(
-                        index: 1,
-                        child: Text(
-                          'DOTS Daily',
+      body: AuthBackdrop(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(20, topInset + 12, 20, 24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Column(
+                children: [
+                  FadeSlideIn(
+                    scale: true,
+                    child: AuthEmblem(
+                      child: Image.asset(
+                        'assets/images/logo.png',
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                  ),
+                  FadeSlideIn(
+                    index: 1,
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: 'DOTS ',
+                            style: AppType.displayLight(Colors.white, size: 32),
+                          ),
+                          TextSpan(
+                            text: 'Daily',
+                            style: AppType.displayBold(Colors.white, size: 32),
+                          ),
+                        ],
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  FadeSlideIn(
+                    index: 2,
+                    child: Text(
+                      'Your TB treatment companion',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: Colors.white.withValues(alpha: 0.82),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 28),
+                  FadeSlideIn(
+                    index: 3,
+                    offset: 28,
+                    child: ShakeOnChange(
+                      trigger: _failures,
+                      child: _buildFormCard(p),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  FadeSlideIn(
+                    index: 4,
+                    child: Wrap(
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          'First time here?',
                           style: TextStyle(
-                            fontSize: 30,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                            letterSpacing: -0.6,
+                            fontSize: 13.5,
+                            color: p.textSecondary,
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      FadeSlideIn(
-                        index: 2,
-                        child: Text(
-                          'Your TB treatment companion',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: Colors.white.withValues(alpha: 0.8),
+                        TextButton(
+                          onPressed: () =>
+                              _openAccountSetup(AccountSetupMode.activate),
+                          child: const Text(
+                            'Activate your account',
+                            style: TextStyle(fontWeight: FontWeight.w700),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 32),
-                      FadeSlideIn(
-                        index: 3,
-                        offset: 28,
-                        child: ShakeOnChange(
-                          trigger: _failures,
-                          child: _buildFormCard(p),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  FadeSlideIn(
+                    index: 5,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.lock_outline_rounded,
+                          size: 14,
+                          color: p.textTertiary,
                         ),
-                      ),
-                      const SizedBox(height: 16),
-                      FadeSlideIn(
-                        index: 4,
-                        child: Wrap(
-                          alignment: WrapAlignment.center,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              'First time here?',
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                color: p.textSecondary,
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: () =>
-                                  _openAccountSetup(AccountSetupMode.activate),
-                              child: const Text(
-                                'Activate your account',
-                                style: TextStyle(fontWeight: FontWeight.w700),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      FadeSlideIn(
-                        index: 5,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.lock_outline_rounded,
-                              size: 14,
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Use the account your health center gave you',
+                            style: TextStyle(
+                              fontSize: 12,
                               color: p.textTertiary,
                             ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                'Use the account your health center gave you',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: p.textTertiary,
-                                ),
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
+                ],
               ),
             ),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLogo() {
-    return Container(
-      width: 96,
-      height: 96,
-      padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        shape: BoxShape.circle,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.15),
-            blurRadius: 18,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: ClipOval(
-        child: Image.asset(
-          'assets/images/logo.png',
-          fit: BoxFit.cover,
         ),
       ),
     );
@@ -597,127 +574,88 @@ class _LoginPageState extends State<LoginPage> {
 
   Widget _buildFormCard(AppPalette p) {
     return Container(
-      padding: const EdgeInsets.all(22),
+      padding: const EdgeInsets.fromLTRB(22, 24, 22, 22),
       decoration: BoxDecoration(
         color: p.card,
-        borderRadius: BorderRadius.circular(AppRadius.xxl),
+        borderRadius: BorderRadius.circular(AppRadius.card),
         border: Border.all(color: p.borderLight),
         boxShadow: p.elevatedShadow,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Sign in',
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-              color: p.textPrimary,
-              letterSpacing: -0.3,
+      child: AutofillGroup(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Eyebrow('SIGN IN'),
+            const SizedBox(height: 6),
+            const EditorialTitle(
+              light: 'back',
+              bold: 'Welcome',
+              boldFirst: true,
+              size: 28,
             ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Welcome back. Enter your details to continue.',
-            style: TextStyle(fontSize: 13, color: p.textSecondary),
-          ),
-          const SizedBox(height: 20),
-          TextField(
-            controller: _emailController,
-            decoration: const InputDecoration(
-              labelText: 'Email',
-              hintText: 'you@example.com',
-              prefixIcon: Icon(Icons.email_outlined),
+            const SizedBox(height: 6),
+            Text(
+              'Enter your details to continue.',
+              style: TextStyle(fontSize: 13.5, color: p.textSecondary),
             ),
-            keyboardType: TextInputType.emailAddress,
-            textInputAction: TextInputAction.next,
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _passwordController,
-            decoration: InputDecoration(
-              labelText: 'Password',
-              hintText: 'Enter your password',
-              prefixIcon: const Icon(Icons.lock_outlined),
-              suffixIcon: IconButton(
-                icon: AnimatedSwitcher(
-                  duration: Motion.fast,
-                  transitionBuilder: (child, a) =>
-                      ScaleTransition(scale: a, child: child),
-                  child: Icon(
-                    _obscure
-                        ? Icons.visibility_outlined
-                        : Icons.visibility_off_outlined,
-                    key: ValueKey(_obscure),
-                    color: p.textTertiary,
+            const SizedBox(height: 22),
+            TextField(
+              controller: _emailController,
+              decoration: pillInput(
+                context,
+                label: 'Email',
+                hint: 'you@example.com',
+                icon: Icons.email_outlined,
+              ),
+              keyboardType: TextInputType.emailAddress,
+              autofillHints: const [AutofillHints.email],
+              textInputAction: TextInputAction.next,
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _passwordController,
+              decoration: pillInput(
+                context,
+                label: 'Password',
+                hint: 'Enter your password',
+                icon: Icons.lock_outlined,
+                suffix: IconButton(
+                  tooltip: _obscure ? 'Show password' : 'Hide password',
+                  icon: AnimatedSwitcher(
+                    duration: Motion.fast,
+                    transitionBuilder: (child, a) =>
+                        ScaleTransition(scale: a, child: child),
+                    child: Icon(
+                      _obscure
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                      key: ValueKey(_obscure),
+                      color: p.textTertiary,
+                    ),
                   ),
-                ),
-                onPressed: () => setState(() => _obscure = !_obscure),
-              ),
-            ),
-            obscureText: _obscure,
-            onSubmitted: (_) => _handleLogin(),
-          ),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: () => _openAccountSetup(AccountSetupMode.reset),
-              child: const Text('Forgot password?'),
-            ),
-          ),
-          const SizedBox(height: 8),
-          PressableScale(
-            enabled: !_loading,
-            child: SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: ElevatedButton(
-                onPressed: _loading ? null : _handleLogin,
-                child: AnimatedSwitcher(
-                  duration: Motion.fast,
-                  child: _loading
-                      ? const SizedBox(
-                          key: ValueKey('loading'),
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Row(
-                          key: ValueKey('label'),
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text('Sign In'),
-                            SizedBox(width: 8),
-                            Icon(Icons.arrow_forward_rounded, size: 18),
-                          ],
-                        ),
+                  onPressed: () => setState(() => _obscure = !_obscure),
                 ),
               ),
+              obscureText: _obscure,
+              autofillHints: const [AutofillHints.password],
+              onSubmitted: (_) => _handleLogin(),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Soft translucent circle used as decoration on green hero areas.
-class _GlowCircle extends StatelessWidget {
-  final double size;
-
-  const _GlowCircle({required this.size});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: Colors.white.withValues(alpha: 0.07),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => _openAccountSetup(AccountSetupMode.reset),
+                child: const Text('Forgot password?'),
+              ),
+            ),
+            const SizedBox(height: 6),
+            PillButton(
+              label: 'Sign In',
+              icon: Icons.arrow_forward_rounded,
+              busy: _loading,
+              onPressed: _handleLogin,
+            ),
+          ],
+        ),
       ),
     );
   }

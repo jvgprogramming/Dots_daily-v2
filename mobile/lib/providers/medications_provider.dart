@@ -287,18 +287,20 @@ class MedicationsProvider extends ChangeNotifier {
   /// Whether [day]'s dose is held out of adherence: flagged by a nurse, or a
   /// VOT dose still needing (new) proof.
   bool isDayHeld(DateTime day) =>
-      isDayFlagged(day) || VotStatusText.needsNewProof(votStatusOn(day));
+      isDayFlagged(day) || VotStatusText.isUnverified(votStatusOn(day));
 
-  /// The newest dose the patient can and should send new proof for (proof
-  /// missing, rejected, or asked for again), or null.
-  DoseLog? get doseNeedingProof {
+  /// The newest dose from the last 7 days that is on file but not verified
+  /// (the nurse could not verify the video, or the video never arrived), or
+  /// null. Informational only: a dose is recorded once and never again — the
+  /// medicine may already have been taken — so the patient is pointed to
+  /// their nurse, not the camera.
+  DoseLog? get unverifiedDose {
     if (!_vot.enrolled) return null;
+    final since = DateTime.now().subtract(const Duration(days: 7));
     for (final log in _doseLogs) {
       if (log.isMissed || log.hasQueuedProof) continue;
-      final status = log.verificationStatus;
-      if (!VotStatusText.needsNewProof(status)) continue;
-      if (status == 'rejected' && !_vot.allowResubmitAfterReject) continue;
-      return log;
+      if (log.timestamp.isBefore(since)) continue;
+      if (VotStatusText.isUnverified(log.verificationStatus)) return log;
     }
     return null;
   }
@@ -374,27 +376,52 @@ class MedicationsProvider extends ChangeNotifier {
     var takenDays = 0;
     for (var day = start; !day.isAfter(end); day = _dayOnly(DateTime(day.year, day.month, day.day + 1))) {
       expected++;
-      if (isDayTaken(day)) takenDays++;
+      // Held days (flagged / not verified) don't count — same as the server.
+      if (isDayTaken(day) && !isDayHeld(day)) takenDays++;
     }
 
     return expected == 0 ? 0 : (takenDays / expected) * 100;
   }
 
-  /// The last day a dose is still expected: today, capped by the plan's end.
+  /// Today, while nothing at all is recorded for it: the patient still has
+  /// the rest of the day, so it is "due" — not missed, and not yet counted.
+  /// Same rule as the clinic's monitoring calendar.
+  bool get isTodayDue => logsOnDay(DateTime.now()).isEmpty;
+
+  /// The last day a dose is already expected: today once it has a record,
+  /// else yesterday — capped by the plan's end.
   DateTime get _expectedUntil {
-    final today = _dayOnly(DateTime.now());
+    var until = _dayOnly(DateTime.now());
+    if (isTodayDue) until = DateTime(until.year, until.month, until.day - 1);
     final planEnd = _planEndDate;
-    if (planEnd == null) return today;
+    if (planEnd == null) return until;
 
     final end = _dayOnly(planEnd);
-    return end.isBefore(today) ? end : today;
+    return end.isBefore(until) ? end : until;
   }
 
   static DateTime _dayOnly(DateTime day) =>
       DateTime(day.year, day.month, day.day);
 
-  /// How many days of treatment the patient has a dose recorded for.
-  int get treatmentDays => _doseLogs.where((log) => !log.isMissed).length;
+  /// Days of treatment that count toward adherence: distinct days in the
+  /// plan window with a dose taken, minus days held out (a nurse flag, or a
+  /// VOT dose not verified). The same rule as the server's `days_taken`
+  /// (App\Support\Adherence), so "X of Y days taken" here matches the clinic's
+  /// monitoring page and reports — and it updates the moment a dose is
+  /// logged, even offline.
+  int get treatmentDays {
+    final start = _planStartDate != null ? _dayOnly(_planStartDate!) : null;
+    final end = _planEndDate != null ? _dayOnly(_planEndDate!) : null;
+    final days = <String, DateTime>{};
+    for (final log in _doseLogs) {
+      if (log.isMissed) continue;
+      final day = _dayOnly(log.timestamp);
+      if (start != null && day.isBefore(start)) continue;
+      if (end != null && day.isAfter(end)) continue;
+      days[dayKey(day)] = day;
+    }
+    return days.values.where((day) => !isDayHeld(day)).length;
+  }
 
   /// Consecutive days, ending today, with a dose actually taken. Any day with
   /// no dose (never logged, or recorded as missed) resets it to zero.
@@ -545,11 +572,83 @@ class MedicationsProvider extends ChangeNotifier {
         hour: hour,
         minute: minute,
         payload: 'alarm:$reminderId',
+        skipToday: hasTakenToday,
       );
     } catch (_) {
       // Scheduling can fail if permissions were revoked; the Reminder screen
       // surfaces and re-requests them.
     }
+  }
+
+  // ---------- Follow-up alarm (re-rings until today's dose is recorded) ----------
+
+  /// One-shot id for the follow-up alarm, separate from the daily reminder's
+  /// id so re-ringing never cancels the standing daily schedule.
+  static const int followUpNotificationId = 0x5D2A80;
+
+  /// How long after a snooze / an unrecorded dose the alarm rings again.
+  static const Duration followUpDelay = Duration(minutes: 5);
+
+  /// Day (yyyy-MM-dd) the follow-up was last cleared because the dose was
+  /// taken, so the clear runs once a day rather than on every change.
+  String? _followUpClearedFor;
+
+  /// Re-rings the alarm [followUpDelay] from now, unless today's dose is
+  /// already recorded. Called when the alarm rings (so walking away, backing
+  /// out of the camera or the app being closed still leads to a re-ring), on
+  /// snooze, and when a recording is abandoned. Re-arming replaces the
+  /// pending follow-up, so there is only ever one. Never schedules past
+  /// midnight: tomorrow's daily reminder takes over then.
+  Future<void> armDoseFollowUp() async {
+    if (hasTakenToday) {
+      await cancelDoseFollowUp();
+      return;
+    }
+    final now = DateTime.now();
+    final at = now.add(followUpDelay);
+    if (at.day != now.day) return;
+
+    _followUpClearedFor = null;
+    try {
+      await NotificationService().scheduleNotification(
+        id: followUpNotificationId,
+        title: _vot.enrolled
+            ? '⏰ Your dose is not recorded yet'
+            : '⏰ Time for your daily dose',
+        body: _vot.enrolled
+            ? 'Record yourself taking your medicine now.'
+            : 'Take your medicine on an empty stomach, before eating anything.',
+        scheduledDate: at,
+        payload: 'alarm:$reminderId',
+      );
+    } catch (_) {
+      // Best-effort: the daily reminder and the home screen still stand.
+    }
+  }
+
+  /// Drops the pending follow-up (today's dose is recorded).
+  Future<void> cancelDoseFollowUp() async {
+    try {
+      await NotificationService().cancel(followUpNotificationId);
+    } catch (_) {
+      // Nothing scheduled, or notifications unavailable (tests).
+    }
+  }
+
+  /// Every dose path — the alarm, the home screen, the calendar, a VOT upload
+  /// or a sync from the clinic — ends in a notify, so this is the one place
+  /// that, once today's dose exists, drops the follow-up and moves the daily
+  /// alarm to tomorrow. Runs once per day.
+  @override
+  void notifyListeners() {
+    final today = dayKey(DateTime.now());
+    if (_followUpClearedFor != today && hasTakenToday) {
+      _followUpClearedFor = today;
+      cancelDoseFollowUp();
+      // Today is done: the daily alarm must not ring again today.
+      armDailyReminder();
+    }
+    super.notifyListeners();
   }
 
   void deleteAlarm(String id) {

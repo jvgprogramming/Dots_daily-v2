@@ -53,6 +53,26 @@ class AppPalette extends ThemeExtension<AppPalette> {
   final List<BoxShadow> cardShadow;
   final List<BoxShadow> elevatedShadow;
 
+  // Glass + depth: tints of the colors above, no new hues.
+
+  /// Frosted card fill drawn over the tinted backdrop or a hero visual.
+  final Color glassFill;
+
+  /// Thin semi-transparent rim around glass cards.
+  final Color glassBorder;
+
+  /// Soft inner highlight along the top edge of glass cards.
+  final Color glassHighlight;
+
+  /// Top → bottom wash behind every screen (airy, lightly tinted).
+  final List<Color> backdrop;
+
+  /// Muted bars and tracks in charts (the values that are not selected).
+  final Color chartMuted;
+
+  /// Very soft, wide shadow for floating layers (nav bar, glass on a hero).
+  final List<BoxShadow> floatingShadow;
+
   const AppPalette({
     required this.primary,
     required this.primaryStrong,
@@ -83,6 +103,12 @@ class AppPalette extends ThemeExtension<AppPalette> {
     required this.heroGradient,
     required this.cardShadow,
     required this.elevatedShadow,
+    required this.glassFill,
+    required this.glassBorder,
+    required this.glassHighlight,
+    required this.backdrop,
+    required this.chartMuted,
+    required this.floatingShadow,
   });
 
   static const light = AppPalette(
@@ -128,6 +154,19 @@ class AppPalette extends ThemeExtension<AppPalette> {
         blurRadius: 44,
         spreadRadius: -28,
         offset: Offset(0, 20),
+      ),
+    ],
+    glassFill: Color(0xB8FFFFFF),
+    glassBorder: Color(0x99FFFFFF),
+    glassHighlight: Color(0xE6FFFFFF),
+    backdrop: [Color(0xFFE3EFE8), Color(0xFFF1F4F2), Color(0xFFF1F4F2)],
+    chartMuted: Color(0xFFC9E2D3),
+    floatingShadow: [
+      BoxShadow(
+        color: Color(0x240E5D41),
+        blurRadius: 40,
+        spreadRadius: -12,
+        offset: Offset(0, 18),
       ),
     ],
   );
@@ -177,6 +216,19 @@ class AppPalette extends ThemeExtension<AppPalette> {
         offset: Offset(0, 20),
       ),
     ],
+    glassFill: Color(0xB3141A18),
+    glassBorder: Color(0x33FFFFFF),
+    glassHighlight: Color(0x1AFFFFFF),
+    backdrop: [Color(0xFF0F1A15), Color(0xFF0C0F0E), Color(0xFF0C0F0E)],
+    chartMuted: Color(0xFF20402E),
+    floatingShadow: [
+      BoxShadow(
+        color: Color(0x99000000),
+        blurRadius: 40,
+        spreadRadius: -12,
+        offset: Offset(0, 18),
+      ),
+    ],
   );
 
   @override
@@ -220,6 +272,16 @@ class AppPalette extends ThemeExtension<AppPalette> {
       cardShadow: BoxShadow.lerpList(cardShadow, other.cardShadow, t)!,
       elevatedShadow:
           BoxShadow.lerpList(elevatedShadow, other.elevatedShadow, t)!,
+      glassFill: c(glassFill, other.glassFill),
+      glassBorder: c(glassBorder, other.glassBorder),
+      glassHighlight: c(glassHighlight, other.glassHighlight),
+      backdrop: [
+        for (var i = 0; i < backdrop.length; i++)
+          c(backdrop[i], other.backdrop[i]),
+      ],
+      chartMuted: c(chartMuted, other.chartMuted),
+      floatingShadow:
+          BoxShadow.lerpList(floatingShadow, other.floatingShadow, t)!,
     );
   }
 }
@@ -236,6 +298,70 @@ class AppRadius {
   static const double lg = 16;
   static const double xl = 20;
   static const double xxl = 24;
+
+  /// Large cards, summary panels, bottom sheets and dialogs.
+  static const double card = 28;
+
+  /// Text inputs.
+  static const double input = 16;
+
+  /// Pills: buttons, chips, the floating nav bar.
+  static const double pill = 999;
+}
+
+/// 8pt spacing grid. Use these instead of ad-hoc paddings in new code.
+class AppSpace {
+  static const double xxs = 4;
+  static const double xs = 8;
+  static const double sm = 12;
+  static const double md = 16;
+  static const double lg = 24;
+  static const double xl = 32;
+  static const double xxl = 40;
+
+  /// Side gutter of every screen.
+  static const double gutter = 20;
+}
+
+/// Shared text styles for the editorial look: large mixed-weight display
+/// titles and big tabular numerals for metrics.
+class AppType {
+  static const List<FontFeature> tabular = [FontFeature.tabularFigures()];
+
+  /// Display headline (light half). Pair with [displayBold].
+  static TextStyle displayLight(Color color, {double size = 34}) => TextStyle(
+        fontSize: size,
+        height: 1.08,
+        fontWeight: FontWeight.w300,
+        letterSpacing: -0.8,
+        color: color,
+      );
+
+  static TextStyle displayBold(Color color, {double size = 34}) => TextStyle(
+        fontSize: size,
+        height: 1.08,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.9,
+        color: color,
+      );
+
+  /// Small uppercase label above a section or inside a tile.
+  static TextStyle eyebrow(Color color) => TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 1.2,
+        color: color,
+      );
+
+  /// Large metric numbers.
+  static TextStyle metric(Color color, {double size = 28}) => TextStyle(
+        fontSize: size,
+        height: 1.05,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.6,
+        color: color,
+        fontFeatures: tabular,
+      );
 }
 
 /// Light-mode constants, kept for pages that have not moved to
@@ -290,7 +416,7 @@ class AppTheme {
     );
 
     final inputBorder = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(AppRadius.md + 2),
+      borderRadius: BorderRadius.circular(AppRadius.input),
       borderSide: BorderSide(color: p.border),
     );
 
@@ -313,7 +439,7 @@ class AppTheme {
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.lg),
+          borderRadius: BorderRadius.circular(AppRadius.xxl),
           side: BorderSide(color: p.borderLight),
         ),
       ),
@@ -369,15 +495,32 @@ class AppTheme {
         backgroundColor: p.card,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.xl),
+          borderRadius: BorderRadius.circular(AppRadius.card),
         ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: p.card,
+        surfaceTintColor: Colors.transparent,
+        showDragHandle: true,
+        dragHandleColor: p.borderStrong,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(AppRadius.card),
+          ),
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        shape: const StadiumBorder(),
+        side: BorderSide(color: p.primaryTint),
+        backgroundColor: p.primarySoft,
+        labelStyle: TextStyle(color: p.primaryStrong, fontSize: 12.5),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: p.textPrimary,
         contentTextStyle: TextStyle(color: p.card, fontSize: 14),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.md + 2),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
         ),
       ),
       appBarTheme: AppBarTheme(
@@ -417,9 +560,8 @@ class AppTheme {
           disabledForegroundColor: Colors.white70,
           elevation: 0,
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.md + 2),
-          ),
+          minimumSize: const Size(64, 52),
+          shape: const StadiumBorder(),
           textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
         ),
       ),
@@ -427,9 +569,8 @@ class AppTheme {
         style: FilledButton.styleFrom(
           backgroundColor: p.brandAction,
           foregroundColor: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.md + 2),
-          ),
+          minimumSize: const Size(64, 48),
+          shape: const StadiumBorder(),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -437,9 +578,8 @@ class AppTheme {
           foregroundColor: p.textPrimary,
           side: BorderSide(color: p.border),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.md + 2),
-          ),
+          minimumSize: const Size(64, 48),
+          shape: const StadiumBorder(),
           textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
         ),
       ),

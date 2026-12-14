@@ -273,7 +273,7 @@ class VotTest extends TestCase
             ->assertStatus(409);
     }
 
-    public function test_rejecting_needs_a_reason_holds_the_dose_out_and_allows_new_proof(): void
+    public function test_a_dose_the_nurse_cannot_verify_is_held_out_and_cannot_be_recorded_again(): void
     {
         [$user, $patient] = $this->enrolledPatient();
         Sanctum::actingAs($user);
@@ -281,9 +281,6 @@ class VotTest extends TestCase
         $submission = VotSubmission::sole();
 
         Sanctum::actingAs($this->nurse());
-        $this->postJson("/api/v1/vot/submissions/{$submission->id}/reject")
-            ->assertStatus(422)->assertJsonValidationErrors('reason');
-
         $this->postJson("/api/v1/vot/submissions/{$submission->id}/reject", ['reason' => 'Medicine not visible.'])
             ->assertOk()
             ->assertJsonPath('data.status', 'rejected');
@@ -291,44 +288,58 @@ class VotTest extends TestCase
         $this->assertSame('rejected', MedicationLog::sole()->verification_status);
         $this->assertSame(0, $this->daysTaken($patient));
 
-        // The patient records again — same dose, attempt 2, video kept.
+        // The patient is pointed to the nurse, never back to the camera.
+        $body = \App\Models\Notification::where('type', 'vot.rejected')->sole()->body;
+        $this->assertStringContainsString('could not verify', $body);
+        $this->assertStringContainsString('Medicine not visible.', $body);
+        $this->assertStringContainsString('contact your nurse', $body);
+        $this->assertStringNotContainsString('record a new', $body);
+
+        // Recording the same dose again is refused: the medicine may already
+        // have been taken, so a second recording would mean a second intake.
         Sanctum::actingAs($user);
-        $this->submit()->assertCreated()->assertJsonPath('data.submission.attempt', 2);
+        $this->submit()->assertStatus(409);
 
         $this->assertSame(1, MedicationLog::count());
-        $this->assertSame(2, VotSubmission::count());
+        $this->assertSame(1, VotSubmission::count());
         Storage::disk('local')->assertExists($submission->media_path);
-        $this->assertSame(1, $this->daysTaken($patient));
+        $this->assertSame('rejected', MedicationLog::sole()->verification_status);
     }
 
-    public function test_requesting_new_proof_reopens_the_same_dose(): void
+    public function test_the_review_note_is_optional(): void
     {
-        [$user, $patient] = $this->enrolledPatient();
+        [$user] = $this->enrolledPatient();
+        Sanctum::actingAs($user);
+        $this->submit()->assertCreated();
+        $submission = VotSubmission::sole();
+
+        // No note (or a blank one) is accepted.
+        Sanctum::actingAs($this->nurse());
+        $this->postJson("/api/v1/vot/submissions/{$submission->id}/reject", ['reason' => '   '])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'rejected');
+        $this->assertNull($submission->fresh()->review_reason);
+
+        // The patient's message reads cleanly without a note — no dangling colon.
+        $body = \App\Models\Notification::where('type', 'vot.rejected')->sole()->body;
+        $this->assertStringNotContainsString(': ', $body);
+    }
+
+    public function test_nurses_can_no_longer_ask_for_new_proof(): void
+    {
+        [$user] = $this->enrolledPatient();
         Sanctum::actingAs($user);
         $this->submit()->assertCreated();
         $submission = VotSubmission::sole();
 
         Sanctum::actingAs($this->nurse());
-        $this->postJson("/api/v1/vot/submissions/{$submission->id}/request-resubmission", [
-            'reason' => 'Video cut off before swallowing.',
-        ])->assertOk()->assertJsonPath('data.status', 'resubmission_requested');
+        $this->postJson("/api/v1/vot/submissions/{$submission->id}/request-resubmission", ['reason' => 'Again'])
+            ->assertNotFound();
+        $this->assertSame('pending', $submission->fresh()->status);
 
-        $this->assertSame('resubmission_required', MedicationLog::sole()->verification_status);
-        $this->assertSame(0, $this->daysTaken($patient));
-        $this->assertTrue(NotificationRecipient::where('user_id', $user->id)
-            ->whereHas('notification', fn ($q) => $q->where('type', 'vot.resubmission_requested'))->exists());
-
-        // The app shows the reason, and the patient's inbox has it.
+        // And the app is told re-recording is off (older builds default it on).
         Sanctum::actingAs($user);
-        $this->getJson('/api/v1/mobile/dose-logs')
-            ->assertJsonPath('data.logs.0.verification_status', 'resubmission_required')
-            ->assertJsonPath('data.logs.0.review_reason', 'Video cut off before swallowing.');
-        $this->getJson('/api/v1/mobile/notifications')
-            ->assertOk()
-            ->assertJsonPath('data.notifications.0.type', 'vot.resubmission_requested');
-
-        $this->submit()->assertCreated()->assertJsonPath('data.dose.verification_status', 'pending');
-        $this->assertSame(1, MedicationLog::count());
+        $this->getJson('/api/v1/mobile/vot')->assertJsonPath('data.allow_resubmit_after_reject', false);
     }
 
     public function test_the_legacy_one_click_verify_cannot_bypass_vot_review(): void

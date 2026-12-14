@@ -40,7 +40,9 @@ class MobileVotController extends BaseApiController
             'max_video_seconds' => AppSettings::int('vot.max_video_seconds', 120),
             'max_video_mb' => AppSettings::int('vot.max_video_mb', 64),
             'max_photo_mb' => AppSettings::int('vot.max_photo_mb', 10),
-            'allow_resubmit_after_reject' => AppSettings::bool('vot.allow_resubmit_after_reject'),
+            // Always false: a recorded dose is final. Sent so older app builds
+            // (which default it to true) also stop offering "Record again".
+            'allow_resubmit_after_reject' => false,
         ]);
     }
 

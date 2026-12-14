@@ -7,6 +7,8 @@ import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/motion.dart';
+import '../widgets/layout/auth_backdrop.dart';
+import '../widgets/ui/buttons.dart';
 
 /// Why the patient is here: first-time activation, or a forgotten password.
 /// Both run the same three steps; only the wording differs.
@@ -177,6 +179,7 @@ class _AccountSetupPageState extends State<AccountSetupPage> {
     });
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
+    final successColor = context.palette.success;
     final error = await context
         .read<AuthProvider>()
         .completeSetup(_email.text, _setupToken!, _password.text);
@@ -202,7 +205,7 @@ class _AccountSetupPageState extends State<AccountSetupPage> {
               ? 'Welcome! Your account is ready.'
               : 'Password changed. You are signed in.',
         ),
-        backgroundColor: AppColors.emerald,
+        backgroundColor: successColor,
       ),
     );
   }
@@ -235,70 +238,76 @@ class _AccountSetupPageState extends State<AccountSetupPage> {
       },
       child: Scaffold(
         backgroundColor: p.background,
-        body: Stack(
-          children: [
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: MediaQuery.of(context).size.height * 0.42,
-              child: Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: p.heroGradient,
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: const BorderRadius.vertical(
-                    bottom: Radius.circular(36),
+        body: AuthBackdrop(
+          heroFactor: 0.42,
+          child: SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: Row(
+                    children: [
+                      CircleIconButton(
+                        icon: Icons.arrow_back_rounded,
+                        tooltip: 'Back',
+                        tone: CircleTone.onPrimary,
+                        onPressed: _busy ? null : _back,
+                      ),
+                      const Spacer(),
+                      // Step counter as a pill, mirroring the back button.
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.24),
+                          ),
+                        ),
+                        child: Text(
+                          'Step ${_step + 1} of 3',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-            ),
-            const Positioned(top: -60, right: -40, child: _Glow(size: 180)),
-            const Positioned(top: 120, left: -50, child: _Glow(size: 120)),
-            SafeArea(
-              child: Column(
-                children: [
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: IconButton(
-                      onPressed: _busy ? null : _back,
-                      icon: const Icon(Icons.arrow_back_rounded),
-                      color: Colors.white,
-                      tooltip: 'Back',
-                    ),
-                  ),
-                  Expanded(
-                    child: Center(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 420),
-                          child: Column(
-                            children: [
-                              _buildHeader(),
-                              const SizedBox(height: 28),
-                              FadeSlideIn(
-                                index: 2,
-                                offset: 28,
-                                child: ShakeOnChange(
-                                  trigger: _shake,
-                                  child: _buildCard(p),
-                                ),
+                Expanded(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 440),
+                        child: Column(
+                          children: [
+                            _buildHeader(),
+                            const SizedBox(height: 24),
+                            FadeSlideIn(
+                              index: 2,
+                              offset: 28,
+                              child: ShakeOnChange(
+                                trigger: _shake,
+                                child: _buildCard(p),
                               ),
-                              const SizedBox(height: 20),
-                              _buildFooter(p),
-                            ],
-                          ),
+                            ),
+                            const SizedBox(height: 20),
+                            _buildFooter(p),
+                          ],
                         ),
                       ),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -310,54 +319,33 @@ class _AccountSetupPageState extends State<AccountSetupPage> {
       1 => Icons.mark_email_unread_rounded,
       _ => Icons.password_rounded,
     };
+    final p = context.palette;
 
     return FadeSlideIn(
+      scale: true,
       child: Column(
         children: [
-          Container(
-            width: 72,
-            height: 72,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.15),
-                  blurRadius: 18,
-                  offset: const Offset(0, 6),
+          AuthEmblem(
+            size: 76,
+            child: ColoredBox(
+              color: p.primarySoft,
+              child: AnimatedSwitcher(
+                duration: Motion.medium,
+                transitionBuilder: (child, a) =>
+                    ScaleTransition(scale: a, child: child),
+                child: Icon(
+                  icon,
+                  key: ValueKey(icon),
+                  size: 32,
+                  color: p.primaryStrong,
                 ),
-              ],
-            ),
-            child: AnimatedSwitcher(
-              duration: Motion.medium,
-              transitionBuilder: (child, a) =>
-                  ScaleTransition(scale: a, child: child),
-              child: Icon(
-                icon,
-                key: ValueKey(icon),
-                size: 32,
-                color: AppColors.primary,
               ),
             ),
           ),
-          const SizedBox(height: 16),
           Text(
             _activating ? 'Activate your account' : 'Reset your password',
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 26,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
-              letterSpacing: -0.5,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Step ${_step + 1} of 3',
-            style: TextStyle(
-              fontSize: 13,
-              color: Colors.white.withValues(alpha: 0.8),
-            ),
+            style: AppType.displayBold(Colors.white, size: 26),
           ),
         ],
       ),
@@ -366,10 +354,10 @@ class _AccountSetupPageState extends State<AccountSetupPage> {
 
   Widget _buildCard(AppPalette p) {
     return Container(
-      padding: const EdgeInsets.all(22),
+      padding: const EdgeInsets.fromLTRB(22, 22, 22, 22),
       decoration: BoxDecoration(
         color: p.card,
-        borderRadius: BorderRadius.circular(AppRadius.xxl),
+        borderRadius: BorderRadius.circular(AppRadius.card),
         border: Border.all(color: p.borderLight),
         boxShadow: p.elevatedShadow,
       ),
@@ -416,10 +404,10 @@ class _AccountSetupPageState extends State<AccountSetupPage> {
         Text(
           title,
           style: TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.w700,
+            fontSize: 22,
+            fontWeight: FontWeight.w800,
             color: p.textPrimary,
-            letterSpacing: -0.3,
+            letterSpacing: -0.4,
           ),
         ),
         const SizedBox(height: 4),
@@ -450,10 +438,11 @@ class _AccountSetupPageState extends State<AccountSetupPage> {
         TextField(
           controller: _email,
           autofocus: _email.text.isEmpty,
-          decoration: const InputDecoration(
-            labelText: 'Email',
-            hintText: 'you@example.com',
-            prefixIcon: Icon(Icons.email_outlined),
+          decoration: pillInput(
+            context,
+            label: 'Email',
+            hint: 'you@example.com',
+            icon: Icons.email_outlined,
           ),
           keyboardType: TextInputType.emailAddress,
           autofillHints: const [AutofillHints.email],
@@ -542,10 +531,12 @@ class _AccountSetupPageState extends State<AccountSetupPage> {
     final longEnough = _password.text.length >= 8;
     final matches = _confirm.text.isNotEmpty && _password.text == _confirm.text;
 
-    InputDecoration field(String label, IconData icon) => InputDecoration(
-          labelText: label,
-          prefixIcon: Icon(icon),
-          suffixIcon: IconButton(
+    InputDecoration field(String label, IconData icon) => pillInput(
+          context,
+          label: label,
+          icon: icon,
+          suffix: IconButton(
+            tooltip: _obscure ? 'Show password' : 'Hide password',
             icon: Icon(
               _obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined,
               color: p.textTertiary,
@@ -721,7 +712,7 @@ class _CodeBoxes extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: digit.isNotEmpty ? p.primarySoft.withValues(alpha: 0.5) : p.subtle,
-        borderRadius: BorderRadius.circular(AppRadius.md),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(color: border, width: active ? 2 : 1.2),
       ),
       child: AnimatedSwitcher(
@@ -758,10 +749,10 @@ class _StepBar extends StatelessWidget {
             child: AnimatedContainer(
               duration: Motion.medium,
               curve: Motion.emphasized,
-              height: 4,
+              height: 6,
               decoration: BoxDecoration(
                 color: i <= step ? p.primary : p.borderLight,
-                borderRadius: BorderRadius.circular(2),
+                borderRadius: BorderRadius.circular(AppRadius.pill),
               ),
             ),
           ),
@@ -852,54 +843,10 @@ class _PrimaryButton extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final enabled = !busy && onPressed != null;
-    return PressableScale(
-      enabled: enabled,
-      child: SizedBox(
-        width: double.infinity,
-        height: 50,
-        child: ElevatedButton(
-          onPressed: enabled ? onPressed : null,
-          child: AnimatedSwitcher(
-            duration: Motion.fast,
-            child: busy
-                ? const SizedBox(
-                    key: ValueKey('busy'),
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                  )
-                : Row(
-                    key: ValueKey(label),
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(label),
-                      const SizedBox(width: 8),
-                      Icon(icon, size: 18),
-                    ],
-                  ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Glow extends StatelessWidget {
-  final double size;
-
-  const _Glow({required this.size});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: Colors.white.withValues(alpha: 0.07),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => PillButton(
+        label: label,
+        icon: icon,
+        busy: busy,
+        onPressed: onPressed,
+      );
 }

@@ -1,21 +1,207 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Shared animation timings, so motion feels the same on every screen.
+///
+/// Micro feedback 120–200ms · morph/layout 300–450ms · chart draw-ons
+/// 600–900ms · springs (stiffness 300, damping 30) for expand and slide.
 class Motion {
   static const Duration fast = Duration(milliseconds: 160);
   static const Duration medium = Duration(milliseconds: 320);
   static const Duration slow = Duration(milliseconds: 520);
   static const Duration stagger = Duration(milliseconds: 70);
 
+  /// Shared-element morphs and layout changes.
+  static const Duration morph = Duration(milliseconds: 420);
+
+  /// Charts drawing on and numbers counting up.
+  static const Duration chart = Duration(milliseconds: 850);
+
+  /// Delay between bars of a bar chart as they grow in.
+  static const Duration barStagger = Duration(milliseconds: 40);
+
+  /// Long enough for [spring] to settle.
+  static const Duration springDuration = Duration(milliseconds: 560);
+
   static const Curve emphasized = Curves.easeOutCubic;
+
+  /// A critically-damped-ish spring (stiffness 300, damping 30, mass 1)
+  /// expressed as a curve, for the nav indicator and expanding cards.
+  static const Curve spring = SpringCurve();
 
   /// True when the user turned on "Remove animations" in the phone's
   /// accessibility settings. Animations should then jump to their end state.
   static bool reduced(BuildContext context) =>
       MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+  /// [d], or zero when the user asked for reduced motion.
+  static Duration of(BuildContext context, Duration d) =>
+      reduced(context) ? Duration.zero : d;
+}
+
+/// Spring physics sampled as a [Curve], so it can drive implicit animations
+/// (AnimatedPositioned, AnimatedContainer…) over [Motion.springDuration].
+class SpringCurve extends Curve {
+  const SpringCurve();
+
+  static final SpringSimulation _sim = SpringSimulation(
+    const SpringDescription(mass: 1, stiffness: 300, damping: 30),
+    0,
+    1,
+    0,
+  );
+
+  @override
+  double transformInternal(double t) {
+    final seconds = Motion.springDuration.inMicroseconds / 1e6;
+    return _sim.x(t * seconds);
+  }
+}
+
+/// Builds its child with `visible == false` until the widget first scrolls
+/// into view, then rebuilds once with `visible == true` — the Flutter take on
+/// an IntersectionObserver. Charts use it so they draw on only when seen, and
+/// only once per visit.
+class RevealOnView extends StatefulWidget {
+  final Widget Function(BuildContext context, bool visible) builder;
+
+  /// How far into the viewport (0–1 of its height) the top edge must come.
+  final double threshold;
+
+  const RevealOnView({super.key, required this.builder, this.threshold = 0.92});
+
+  @override
+  State<RevealOnView> createState() => _RevealOnViewState();
+}
+
+class _RevealOnViewState extends State<RevealOnView> {
+  bool _visible = false;
+  ScrollPosition? _position;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_visible) return;
+    if (Motion.reduced(context)) {
+      _visible = true;
+      return;
+    }
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position != _position) {
+      _position?.removeListener(_check);
+      _position = position?..addListener(_check);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+  }
+
+  void _check() {
+    if (_visible || !mounted) return;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return;
+    final top = box.localToGlobal(Offset.zero).dy;
+    final screen = MediaQuery.sizeOf(context).height;
+    if (top < screen * widget.threshold && top + box.size.height > 0) {
+      _position?.removeListener(_check);
+      setState(() => _visible = true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _position?.removeListener(_check);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _visible);
+}
+
+/// A number that counts up from 0 once [run] is true, and afterwards animates
+/// from its old value to each new one instead of jumping.
+class CountUp extends StatelessWidget {
+  final num value;
+  final bool run;
+  final TextStyle? style;
+  final String suffix;
+  final String prefix;
+  final int decimals;
+  final Duration duration;
+  final TextAlign? textAlign;
+
+  const CountUp({
+    super.key,
+    required this.value,
+    this.run = true,
+    this.style,
+    this.suffix = '',
+    this.prefix = '',
+    this.decimals = 0,
+    this.duration = Motion.chart,
+    this.textAlign,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: run ? value.toDouble() : 0),
+      duration: Motion.of(context, duration),
+      curve: Curves.easeOutCubic,
+      builder: (context, v, _) => Text(
+        '$prefix${v.toStringAsFixed(decimals)}$suffix',
+        style: style,
+        textAlign: textAlign,
+      ),
+    );
+  }
+}
+
+/// Scales its child up and back once whenever [trigger] changes — used on
+/// status chips and trend arrows so a changed value draws the eye.
+class PulseOnChange extends StatefulWidget {
+  final Object? trigger;
+  final Widget child;
+
+  const PulseOnChange({super.key, required this.trigger, required this.child});
+
+  @override
+  State<PulseOnChange> createState() => _PulseOnChangeState();
+}
+
+class _PulseOnChangeState extends State<PulseOnChange>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 420),
+  );
+
+  @override
+  void didUpdateWidget(covariant PulseOnChange oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.trigger != oldWidget.trigger && !Motion.reduced(context)) {
+      _c.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      child: widget.child,
+      builder: (context, child) => Transform.scale(
+        scale: 1 + 0.12 * math.sin(_c.value * math.pi),
+        child: child,
+      ),
+    );
+  }
 }
 
 /// Fades its child in while sliding it up a few pixels. Give siblings an
@@ -26,12 +212,20 @@ class FadeSlideIn extends StatefulWidget {
   final double offset;
   final Duration duration;
 
+  /// Overrides the index-based stagger delay when set.
+  final Duration? delay;
+
+  /// Grow from 96% while fading in (for cards floating onto a hero).
+  final bool scale;
+
   const FadeSlideIn({
     super.key,
     required this.child,
     this.index = 0,
     this.offset = 18,
     this.duration = Motion.slow,
+    this.delay,
+    this.scale = false,
   });
 
   @override
@@ -62,7 +256,7 @@ class _FadeSlideInState extends State<FadeSlideIn>
     }
     // A Timer (not Future.delayed) so it can be cancelled if the widget is
     // removed before the delay ends.
-    _delay = Timer(Motion.stagger * widget.index, () {
+    _delay = Timer(widget.delay ?? Motion.stagger * widget.index, () {
       if (mounted) _controller.forward();
     });
   }
@@ -83,7 +277,9 @@ class _FadeSlideInState extends State<FadeSlideIn>
         opacity: _curve.value,
         child: Transform.translate(
           offset: Offset(0, widget.offset * (1 - _curve.value)),
-          child: child,
+          child: widget.scale
+              ? Transform.scale(scale: 0.96 + 0.04 * _curve.value, child: child)
+              : child,
         ),
       ),
     );

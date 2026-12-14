@@ -122,7 +122,6 @@ Route::prefix('v1')->group(function () {
             Route::get('submissions/{submission}', [VotSubmissionController::class, 'show']);
             Route::post('submissions/{submission}/verify', [VotSubmissionController::class, 'verify']);
             Route::post('submissions/{submission}/reject', [VotSubmissionController::class, 'reject']);
-            Route::post('submissions/{submission}/request-resubmission', [VotSubmissionController::class, 'requestResubmission']);
         });
         Route::get('/patients/{patient}/vot-enrollment', [VotEnrollmentController::class, 'show'])->middleware('role:admin,staff');
         Route::put('/patients/{patient}/vot-enrollment', [VotEnrollmentController::class, 'update'])->middleware('role:admin,staff');
