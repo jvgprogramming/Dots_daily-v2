@@ -416,6 +416,7 @@ export function PatientRegistrationWizard({ open, onClose, draft, correction, on
         if (!form.first_name.trim()) miss.push("Given name is required.");
         if (!form.date_of_birth) miss.push("Date of birth is required.");
         if (!form.gender) miss.push("Sex is required.");
+        if (!(Number(form.weight_kg) >= 1)) miss.push("Weight is required for weight-based dosing.");
         if (!form.address.trim()) miss.push("Permanent address is required.");
         break;
       case "diagnosis":
@@ -752,6 +753,7 @@ export function PatientRegistrationWizard({ open, onClose, draft, correction, on
                   </Field>
                   <Field
                     label="Weight (kg)"
+                    required
                     hint="Baseline for weight-based dosing — editable later from the patient profile."
                   >
                     <Input

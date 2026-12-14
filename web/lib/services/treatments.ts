@@ -1,6 +1,7 @@
 import { api } from "./api";
 import type {
   ApiResponse,
+  IFollowUpCalendarData,
   TreatmentsData,
   TreatmentRecord,
   RescheduleFollowUpPayload,
@@ -35,6 +36,16 @@ export async function getTreatments(
 
   return api.get<ApiResponse<TreatmentsData>>("/treatments", {
     params: Object.keys(searchParams).length > 0 ? searchParams : undefined,
+  });
+}
+
+/** Follow-up visits of every active plan between two ISO dates (at most 62 days). */
+export async function getFollowUpCalendar(
+  from: string,
+  to: string
+): Promise<ApiResponse<IFollowUpCalendarData>> {
+  return api.get<ApiResponse<IFollowUpCalendarData>>("/treatments/follow-up-calendar", {
+    params: { from, to },
   });
 }
 

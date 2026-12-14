@@ -48,3 +48,11 @@ export async function dispenseToPatient(
 export async function getDispensings(planId: number): Promise<ApiResponse<MedicationDispensing[]>> {
   return api.get(`/patient-supplies/${planId}/dispensings`);
 }
+
+/** Void a hand-out entered by mistake (kept in the history, no longer counted). */
+export async function voidDispensing(
+  dispensingId: number,
+  reason: string
+): Promise<ApiResponse<{ item: PatientSupplyItem }>> {
+  return api.post(`/patient-supplies/dispensings/${dispensingId}/void`, { reason });
+}

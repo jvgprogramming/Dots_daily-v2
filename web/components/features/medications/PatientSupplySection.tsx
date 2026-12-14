@@ -20,6 +20,7 @@ import {
   getPatientSupplies,
   dispenseToPatient,
   getDispensings,
+  voidDispensing,
   formatValidationErrors,
 } from "@/lib/services/medications";
 import type { PatientSupplyItem, PatientSupplySummary, SupplyStatus, MedicationDispensing, WeightBand } from "@/lib/types";
@@ -92,6 +93,16 @@ function formatDate(iso: string | null): string {
   });
 }
 
+function formatDateTime(iso: string): string {
+  return new Date(iso).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 export function PatientSupplySection() {
   const [items, setItems] = useState<PatientSupplyItem[]>([]);
   const [summary, setSummary] = useState<PatientSupplySummary | null>(null);
@@ -114,6 +125,11 @@ export function PatientSupplySection() {
   const [historyFor, setHistoryFor] = useState<PatientSupplyItem | null>(null);
   const [history, setHistory] = useState<MedicationDispensing[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  // Void form, shown under the history entry being voided
+  const [voidingId, setVoidingId] = useState<number | null>(null);
+  const [voidReason, setVoidReason] = useState("");
+  const [voidSaving, setVoidSaving] = useState(false);
+  const [voidError, setVoidError] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -162,13 +178,40 @@ export function PatientSupplySection() {
     }
   };
 
-  const openHistory = (item: PatientSupplyItem) => {
-    setHistoryFor(item);
+  const loadHistory = (planId: number) => {
     setHistoryLoading(true);
-    getDispensings(item.id)
+    getDispensings(planId)
       .then((res) => setHistory(res.data ?? []))
       .catch((err: unknown) => setError(err instanceof Error ? err.message : "Failed to load history"))
       .finally(() => setHistoryLoading(false));
+  };
+
+  const openHistory = (item: PatientSupplyItem) => {
+    setHistoryFor(item);
+    setVoidingId(null);
+    loadHistory(item.id);
+  };
+
+  const startVoid = (id: number) => {
+    setVoidingId(id);
+    setVoidReason("");
+    setVoidError("");
+  };
+
+  const handleVoid = async () => {
+    if (voidingId === null || !historyFor) return;
+    setVoidSaving(true);
+    setVoidError("");
+    try {
+      await voidDispensing(voidingId, voidReason.trim());
+      setVoidingId(null);
+      loadHistory(historyFor.id);
+      await load();
+    } catch (err: unknown) {
+      setVoidError(formatValidationErrors(err));
+    } finally {
+      setVoidSaving(false);
+    }
   };
 
   const columns = [
@@ -420,26 +463,70 @@ export function PatientSupplySection() {
           ) : (
             <ul className="max-h-80 divide-y divide-border-light overflow-y-auto">
               {history.map((d) => (
-                <li key={d.id} className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-text-primary">
-                      {d.type === "refill" ? "Refill" : "Initial dispense"}
-                    </p>
-                    <p className="text-xs text-text-tertiary">
-                      {new Date(d.created_at).toLocaleString("en-US", {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                        hour: "numeric",
-                        minute: "2-digit",
-                      })}
-                      {d.dispensed_by ? ` · by ${d.dispensed_by}` : ""}
-                    </p>
-                    {d.notes && <p className="mt-0.5 truncate text-xs text-text-secondary">{d.notes}</p>}
+                <li key={d.id} className="py-3 first:pt-0 last:pb-0">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className={`text-sm font-medium ${d.voided_at ? "text-text-tertiary line-through" : "text-text-primary"}`}>
+                        {d.type === "refill" ? "Refill" : "Initial dispense"}
+                      </p>
+                      <p className="text-xs text-text-tertiary">
+                        {formatDateTime(d.created_at)}
+                        {d.dispensed_by ? ` · by ${d.dispensed_by}` : ""}
+                      </p>
+                      {d.notes && <p className="mt-0.5 truncate text-xs text-text-secondary">{d.notes}</p>}
+                      {d.voided_at && (
+                        <p className="mt-0.5 text-xs text-danger-text">
+                          Voided {formatDateTime(d.voided_at)}
+                          {d.voided_by ? ` by ${d.voided_by}` : ""}: {d.void_reason}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <span className={`text-sm font-semibold ${d.voided_at ? "text-text-tertiary line-through" : "text-success-text"}`}>
+                        +{d.quantity} tablets
+                      </span>
+                      {!d.voided_at && voidingId !== d.id && (
+                        <button
+                          type="button"
+                          onClick={() => startVoid(d.id)}
+                          className="text-xs font-medium text-danger-text hover:underline"
+                        >
+                          Void
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <span className="text-sm font-semibold text-success-text">
-                    +{d.quantity} tablets
-                  </span>
+
+                  {voidingId === d.id && (
+                    <div className="mt-3 space-y-2 rounded-[10px] border border-border-light p-3">
+                      {voidError && <Alert variant="danger">{voidError}</Alert>}
+                      <label className="block text-xs font-medium text-text-secondary">
+                        Reason for voiding *
+                      </label>
+                      <Input
+                        placeholder="e.g. Typed 600 instead of 60"
+                        value={voidReason}
+                        onChange={(e) => setVoidReason(e.target.value)}
+                        autoFocus
+                      />
+                      <p className="text-[11px] text-text-tertiary">
+                        The {d.quantity} tablets stop counting toward the patient&apos;s supply. The entry stays in the history.
+                      </p>
+                      <div className="flex justify-end gap-2">
+                        <Button variant="outline" size="sm" onClick={() => setVoidingId(null)} disabled={voidSaving}>
+                          Cancel
+                        </Button>
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          onClick={handleVoid}
+                          disabled={voidSaving || voidReason.trim().length < 5}
+                        >
+                          {voidSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Void hand-out"}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

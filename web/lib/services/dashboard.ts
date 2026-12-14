@@ -2,6 +2,7 @@ import { api } from "./api";
 import type {
   ApiResponse,
   DashboardStatsData,
+  IWatchlistData,
   ReportMedicationLog,
   ReportsData,
 } from "@/lib/types";
@@ -13,6 +14,11 @@ import type {
  */
 export async function getDashboardStats(): Promise<ApiResponse<DashboardStatsData>> {
   return api.get<ApiResponse<DashboardStatsData>>("/dashboard/stats");
+}
+
+/** Patients on active treatment with what needs attention, most urgent first. */
+export async function getPatientWatchlist(): Promise<ApiResponse<IWatchlistData>> {
+  return api.get<ApiResponse<IWatchlistData>>("/dashboard/watchlist");
 }
 
 export interface MedicationReportsParams {

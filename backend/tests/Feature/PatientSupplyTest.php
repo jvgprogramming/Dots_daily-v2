@@ -157,13 +157,101 @@ class PatientSupplyTest extends TestCase
         $this->assertSame(100, $medication->fresh()->quantity);
     }
 
+    public function test_doses_with_rejected_proof_do_not_use_up_tablets(): void
+    {
+        [$plan] = $this->plan(drugs: 1);
+        Sanctum::actingAs($this->admin());
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 45, 'days' => 10])->assertCreated();
+
+        $pivot = $plan->treatmentPlanMedications[0];
+        $this->log($pivot, now()->toDateString(), 'taken', 'rejected');
+        $this->log($pivot, now()->addDay()->toDateString(), 'taken', 'resubmission_required');
+        // Still waiting for proof: counted, so refill warnings are never late.
+        $this->log($pivot, now()->addDays(2)->toDateString(), 'taken', 'awaiting_proof');
+
+        $this->getJson('/api/v1/patient-supplies')
+            ->assertJsonPath('data.items.0.remaining', 27); // 30 − 1 day × 3
+    }
+
+    public function test_voiding_a_hand_out_removes_it_from_the_supply_and_keeps_it_in_history(): void
+    {
+        [$plan] = $this->plan(drugs: 1);
+        Sanctum::actingAs($this->admin());
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 30, 'days' => 30])->assertCreated();
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 30, 'days' => 150])->assertCreated();
+        $mistake = $plan->dispensings()->first(); // latest first
+
+        $this->postJson("/api/v1/patient-supplies/dispensings/{$mistake->id}/void", ['reason' => 'Typed 150 days instead of 30'])
+            ->assertOk()
+            ->assertJsonPath('data.item.remaining', 60)
+            ->assertJsonPath('data.item.supply_status', 'sufficient');
+
+        $history = $this->getJson("/api/v1/patient-supplies/{$plan->id}/dispensings")->json('data');
+        $this->assertCount(2, $history);
+        $this->assertSame('Typed 150 days instead of 30', $history[0]['void_reason']);
+        $this->assertDatabaseHas('activity_logs', ['action' => 'medication.dispensing_voided']);
+
+        // Cannot void twice.
+        $this->postJson("/api/v1/patient-supplies/dispensings/{$mistake->id}/void", ['reason' => 'Again please'])
+            ->assertUnprocessable();
+    }
+
+    public function test_voiding_needs_a_reason(): void
+    {
+        [$plan] = $this->plan(drugs: 1);
+        Sanctum::actingAs($this->admin());
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 30, 'days' => 30])->assertCreated();
+        $dispensing = $plan->dispensings()->first();
+
+        $this->postJson("/api/v1/patient-supplies/dispensings/{$dispensing->id}/void", ['reason' => ''])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('reason');
+
+        $this->assertNull($dispensing->fresh()->voided_at);
+    }
+
+    public function test_voiding_the_only_hand_out_puts_the_patient_back_to_not_dispensed(): void
+    {
+        [$plan] = $this->plan(drugs: 1);
+        Sanctum::actingAs($this->admin());
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 30, 'days' => 30])->assertCreated();
+
+        $this->postJson("/api/v1/patient-supplies/dispensings/{$plan->dispensings()->first()->id}/void", ['reason' => 'Wrong patient'])
+            ->assertJsonPath('data.item.supply_status', 'untracked');
+
+        // The next hand-out starts tracking again.
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 30, 'days' => 10])
+            ->assertCreated()
+            ->assertJsonPath('data.item.remaining', 20);
+        $this->assertSame('initial', $plan->dispensings()->first()->type);
+    }
+
+    public function test_dashboard_shows_patients_needing_a_refill(): void
+    {
+        [$plan] = $this->plan(drugs: 1);
+        Sanctum::actingAs($this->admin());
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 30, 'days' => 2])->assertCreated();
+
+        $card = collect($this->getJson('/api/v1/dashboard/stats')->assertOk()->json('data.stats'))
+            ->firstWhere('title', 'Need Refill');
+
+        $this->assertSame(1, $card['value']);
+        $this->assertSame('1 critical', $card['change_note']);
+    }
+
     public function test_patients_cannot_reach_supply_endpoints(): void
     {
         [$plan] = $this->plan(drugs: 1);
+        Sanctum::actingAs($this->admin());
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 60, 'days' => 1])->assertCreated();
+        $dispensing = $plan->dispensings()->first();
+
         Sanctum::actingAs(User::factory()->create(['role' => 'patient']));
 
         $this->getJson('/api/v1/patient-supplies')->assertForbidden();
         $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 60, 'days' => 1])->assertForbidden();
+        $this->postJson("/api/v1/patient-supplies/dispensings/{$dispensing->id}/void", ['reason' => 'Not allowed'])->assertForbidden();
+        $this->assertNull($dispensing->fresh()->voided_at);
     }
 
     private function admin(): User
@@ -171,7 +259,7 @@ class PatientSupplyTest extends TestCase
         return $this->adminUser ??= User::factory()->create(['role' => 'admin']);
     }
 
-    private function log(TreatmentPlanMedication $pivot, string $date, string $status): MedicationLog
+    private function log(TreatmentPlanMedication $pivot, string $date, string $status, ?string $verification = null): MedicationLog
     {
         return MedicationLog::factory()->create([
             'treatment_plan_medication_id' => $pivot->id,
@@ -179,6 +267,7 @@ class PatientSupplyTest extends TestCase
             'scheduled_date' => $date,
             'status' => $status,
             'observed_by' => null,
+            'verification_status' => $verification,
         ]);
     }
 

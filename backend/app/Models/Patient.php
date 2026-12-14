@@ -105,6 +105,13 @@ class Patient extends Model
         return $this->status === 'draft';
     }
 
+    /** Full name, else the app account's name (load `user` to avoid a query). */
+    public function displayName(): string
+    {
+        return trim(($this->first_name ?? '').' '.($this->last_name ?? ''))
+            ?: ($this->user?->name ?? 'Unnamed patient');
+    }
+
     /**
      * The single rule for who may see a patient record in the staff portal:
      * both portal roles (admin and staff) see every patient; patients and

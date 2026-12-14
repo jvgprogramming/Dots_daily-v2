@@ -3,11 +3,12 @@
 namespace App\Http\Controllers\API;
 
 use App\Models\DailyMonitoring;
-use App\Models\Medication;
 use App\Models\MedicationLog;
 use App\Models\Patient;
 use App\Models\SymptomLog;
 use App\Models\TreatmentPlan;
+use App\Services\Medication\PatientSupplyService;
+use App\Services\Monitoring\PatientWatchlistService;
 use App\Support\Adherence;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -23,10 +24,11 @@ use Illuminate\Support\Facades\DB;
  *   MedicationLog   → adherence trend + overall adherence rate
  *   DailyMonitoring → follow-up (monitoring) activity
  *   SymptomLog      → pending reviews / critical alerts
+ *   PatientSupplyService → patients who need a tablet refill
  */
 class DashboardController extends BaseApiController
 {
-    public function stats(Request $request): JsonResponse
+    public function stats(Request $request, PatientSupplyService $supplyService): JsonResponse
     {
         $tz = config('app.timezone', 'UTC');
         $now = CarbonImmutable::now($tz);
@@ -54,25 +56,13 @@ class DashboardController extends BaseApiController
 
         $criticalAlerts = $this->countCriticalAlerts($activePlanPatientIds, $startOfMonth);
 
-        // ── Medication inventory (new module) ─────────────────────────
-        $totalMedicines = Medication::count();
-        $totalUnitsInStock = (int) Medication::sum('quantity');
-        $lowStockMeds = Medication::where('stock_status', Medication::STOCK_LOW_STOCK)->count();
-        $outOfStockMeds = Medication::where('stock_status', Medication::STOCK_OUT_OF_STOCK)->count();
-        $expiredMeds = Medication::where('stock_status', Medication::STOCK_EXPIRED)->count();
-        $nearingExpiryMeds = Medication::query()
-            ->whereNotNull('expiry_date')
-            ->whereDate('expiry_date', '>=', $today)
-            ->whereDate('expiry_date', '<=', $now->addDays(Medication::nearingExpiryDays())->toDateString())
-            ->count();
-
-        // Settings → Inventory → "Expiry alerts" controls the expiry warnings.
-        $expiryAlerts = \App\Support\AppSettings::bool('inventory.expiry_alert_enabled');
-        $stockNoteParts = array_filter([
-            $lowStockMeds > 0 ? "{$lowStockMeds} low stock" : null,
-            $outOfStockMeds > 0 ? "{$outOfStockMeds} out of stock" : null,
-            $expiryAlerts && $expiredMeds > 0 ? "{$expiredMeds} expired" : null,
-            $expiryAlerts && $nearingExpiryMeds > 0 ? "{$nearingExpiryMeds} nearing expiry" : null,
+        // ── Patient medicine supply (same figures as the Medication page) ──
+        $supply = PatientSupplyService::summarize($supplyService->snapshots($supplyService->activePlans()));
+        $needRefill = $supply['low'] + $supply['critical'] + $supply['out'];
+        $supplyNoteParts = array_filter([
+            $supply['critical'] > 0 ? "{$supply['critical']} critical" : null,
+            $supply['low'] > 0 ? "{$supply['low']} low" : null,
+            $supply['not_dispensed'] > 0 ? "{$supply['not_dispensed']} not yet dispensed" : null,
         ]);
 
         $stats = [
@@ -103,15 +93,15 @@ class DashboardController extends BaseApiController
                 'trend' => 'down',
             ],
             [
-                'title' => 'Medicine Inventory',
-                'value' => $totalMedicines,
-                'change' => "{$totalUnitsInStock} units in stock",
-                'trend' => ($outOfStockMeds > 0 || $expiredMeds > 0)
+                'title' => 'Need Refill',
+                'value' => $needRefill,
+                'change' => "{$supply['out']} out of medicine",
+                'trend' => ($supply['out'] > 0 || $supply['critical'] > 0)
                     ? 'down'
-                    : (($lowStockMeds > 0 || $nearingExpiryMeds > 0) ? 'neutral' : 'up'),
-                'change_note' => count($stockNoteParts) > 0
-                    ? implode(' · ', $stockNoteParts)
-                    : 'All items well stocked',
+                    : (($supply['low'] > 0 || $supply['not_dispensed'] > 0) ? 'neutral' : 'up'),
+                'change_note' => count($supplyNoteParts) > 0
+                    ? implode(' · ', $supplyNoteParts)
+                    : 'All patients supplied',
             ],
         ];
 
@@ -170,6 +160,7 @@ class DashboardController extends BaseApiController
         $totalForDistribution = max(1, (int) $phaseCounts->sum());
         $treatmentDistribution = array_map(function ($d) use ($phaseCounts, &$totalForDistribution) {
             $count = (int) ($phaseCounts[$d['key']] ?? 0);
+
             return $d + [
                 'count' => $count,
                 'percentage' => $count > 0 ? round(($count / $totalForDistribution) * 100) : 0,
@@ -185,7 +176,7 @@ class DashboardController extends BaseApiController
             ->get()
             ->map(fn (Patient $p) => [
                 'id' => $p->id,
-                'name' => trim(($p->first_name ?? '') . ' ' . ($p->last_name ?? '')) ?: ($p->user?->name ?? 'Unnamed patient'),
+                'name' => trim(($p->first_name ?? '').' '.($p->last_name ?? '')) ?: ($p->user?->name ?? 'Unnamed patient'),
                 'health_id_number' => $p->health_id_number,
                 'date' => ($p->registered_at ?? $p->created_at)?->format('M d, Y'),
                 'status' => $p->status ?? 'registered',
@@ -225,6 +216,15 @@ class DashboardController extends BaseApiController
             ],
             'generated_at' => $now->toIso8601String(),
         ], message: 'Dashboard statistics retrieved successfully.');
+    }
+
+    /** Patients on active treatment with what needs attention, most urgent first. */
+    public function watchlist(PatientWatchlistService $watchlist): JsonResponse
+    {
+        return $this->success(
+            data: ['items' => $watchlist->rows(), 'recent_days' => PatientWatchlistService::RECENT_DAYS],
+            message: 'Patient watchlist retrieved successfully.',
+        );
     }
 
     /**

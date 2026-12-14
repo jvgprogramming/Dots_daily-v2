@@ -24,9 +24,13 @@ use Illuminate\Validation\ValidationException;
 class PatientSupplyService
 {
     public const STATUS_UNTRACKED = 'untracked';
+
     public const STATUS_SUFFICIENT = 'sufficient';
+
     public const STATUS_LOW = 'low';
+
     public const STATUS_CRITICAL = 'critical';
+
     public const STATUS_OUT = 'out';
 
     public static function lowDays(): int
@@ -114,6 +118,72 @@ class PatientSupplyService
     }
 
     /**
+     * Void a hand-out entered by mistake. It stays in the history but no
+     * longer counts. Voiding the last counting hand-out puts the patient back
+     * to "not dispensed", so the next dispense starts tracking afresh.
+     */
+    public function void(MedicationDispensing $dispensing, string $reason, User $by): MedicationDispensing
+    {
+        if ($dispensing->isVoided()) {
+            throw ValidationException::withMessages(['reason' => 'This hand-out was already voided.']);
+        }
+
+        return DB::transaction(function () use ($dispensing, $reason, $by) {
+            $plan = TreatmentPlan::query()->lockForUpdate()->findOrFail($dispensing->treatment_plan_id);
+
+            $dispensing->update([
+                'voided_at' => now(),
+                'voided_by' => $by->id,
+                'void_reason' => $reason,
+            ]);
+
+            if (! $plan->dispensings()->notVoided()->exists()) {
+                $plan->update(['supply_started_on' => null, 'units_per_day' => null]);
+            }
+
+            return $dispensing;
+        });
+    }
+
+    /**
+     * Active plans, one per patient (their latest), with the patient loaded.
+     *
+     * @return Collection<int, TreatmentPlan>
+     */
+    public function activePlans(): Collection
+    {
+        return TreatmentPlan::query()
+            ->where('status', 'active')
+            ->whereHas('patient')
+            ->with('patient.user:id,name')
+            ->orderByDesc('start_date')
+            ->get()
+            ->unique('patient_id')
+            ->sortBy('patient_id')
+            ->values();
+    }
+
+    /**
+     * Headline counts over the given snapshots (Medication page and Dashboard).
+     *
+     * @param  array<int, array<string, mixed>>  $snapshots
+     */
+    public static function summarize(array $snapshots): array
+    {
+        $counts = array_count_values(array_column($snapshots, 'supply_status'));
+
+        return [
+            'patients_on_treatment' => count($snapshots),
+            'not_dispensed' => $counts[self::STATUS_UNTRACKED] ?? 0,
+            'low' => $counts[self::STATUS_LOW] ?? 0,
+            'critical' => $counts[self::STATUS_CRITICAL] ?? 0,
+            'out' => $counts[self::STATUS_OUT] ?? 0,
+            'low_days' => self::lowDays(),
+            'critical_days' => self::criticalDays(),
+        ];
+    }
+
+    /**
      * Supply figures for many plans in two grouped queries.
      *
      * @param  Collection<int, TreatmentPlan>  $plans
@@ -128,6 +198,7 @@ class PatientSupplyService
 
         $dispensed = MedicationDispensing::query()
             ->whereIn('treatment_plan_id', $ids)
+            ->notVoided()
             ->groupBy('treatment_plan_id')
             ->selectRaw('treatment_plan_id, SUM(quantity) as total, MAX(created_at) as last_at')
             ->get()
@@ -142,6 +213,11 @@ class PatientSupplyService
             ->whereNotNull('p.supply_started_on')
             ->whereColumn('l.scheduled_date', '>=', 'p.supply_started_on')
             ->whereIn('l.status', ['taken', 'late'])
+            // Proof rejected or sent back: not accepted as taken, so the
+            // tablets aren't counted as used (matches Monitoring and Reports).
+            // Doses still awaiting proof do count, so refill warnings are not late.
+            ->where(fn ($q) => $q->whereNull('l.verification_status')
+                ->orWhereNotIn('l.verification_status', ['rejected', 'resubmission_required']))
             ->groupBy('p.id')
             ->selectRaw('p.id as pid, COUNT(DISTINCT l.scheduled_date) as days')
             ->pluck('days', 'pid');

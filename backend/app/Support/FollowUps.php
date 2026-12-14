@@ -38,43 +38,11 @@ final class FollowUps
     {
         $today ??= CarbonImmutable::today();
 
-        if ($plan->status !== 'active') {
-            return null;
-        }
-
-        if ($plan->start_date === null || $plan->expected_end_date === null) {
-            return null;
-        }
-
-        $start = CarbonImmutable::parse($plan->start_date);
-        $end = CarbonImmutable::parse($plan->expected_end_date);
-        if ($start->gt($end)) {
-            return null;
-        }
-
-        // Latest reschedule wins per original anchor date. Queried directly —
-        // the model has no hasMany relation, and the hub pre-fetches its rows
-        // in bulk to avoid N+1.
-        $overrides = self::overrides(
-            $planReschedules ?? FollowUpReschedule::query()
-                ->where('treatment_plan_id', $plan->id)
-                ->orderByDesc('id')
-                ->get()
-                ->all(),
-        );
-
-        $anchors = [];
-        for ($d = $start->copy(); $d->lte($end); $d = $d->addMonth()) {
-            $key = $d->toDateString();
-            // Resolve reschedule chains: the hub reschedules from the date it
-            // currently displays, so a follow-up moved twice quotes the first
-            // move's output, not the original anchor.
-            $effective = CarbonImmutable::parse(self::resolveChain($key, $overrides));
-            $anchors[] = ['original' => $key, 'date' => $effective];
-        }
+        $anchors = self::anchors($plan, $planReschedules);
         if ($anchors === []) {
             return null;
         }
+        $start = CarbonImmutable::parse($plan->start_date);
 
         // Next upcoming follow-up
         $upcoming = collect($anchors)
@@ -105,6 +73,97 @@ final class FollowUps
         }
 
         return ['date' => $upcoming['date']->toDateString(), 'status' => $status];
+    }
+
+    /**
+     * Every follow-up visit of an active plan that falls within [$from, $to],
+     * for the follow-up calendar. Same dates as {@see nextFor()}: monthly
+     * anniversaries of the start (the start day itself is not a visit), with
+     * reschedules applied.
+     *
+     * Status: `past` (date has gone by: attendance is not recorded, so it is
+     * not called missed), `due` (today → dueSoonDays()), else `scheduled`.
+     *
+     * @param  iterable<int, FollowUpReschedule>|null  $planReschedules
+     * @return list<array{date: string, original_date: string, rescheduled: bool, status: string}>
+     */
+    public static function datesFor(
+        TreatmentPlan $plan,
+        CarbonImmutable $from,
+        CarbonImmutable $to,
+        ?CarbonImmutable $today = null,
+        ?iterable $planReschedules = null,
+    ): array {
+        $today ??= CarbonImmutable::today();
+        $anchors = self::anchors($plan, $planReschedules);
+        if ($anchors === []) {
+            return [];
+        }
+
+        $baseline = CarbonImmutable::parse($plan->start_date)->toDateString();
+        $dueUntil = $today->addDays(self::dueSoonDays());
+        $out = [];
+
+        foreach ($anchors as $a) {
+            if ($a['original'] === $baseline || $a['date']->lt($from) || $a['date']->gt($to)) {
+                continue;
+            }
+            $out[] = [
+                'date' => $a['date']->toDateString(),
+                'original_date' => $a['original'],
+                'rescheduled' => $a['date']->toDateString() !== $a['original'],
+                'status' => match (true) {
+                    $a['date']->lt($today) => 'past',
+                    $a['date']->lte($dueUntil) => 'due',
+                    default => 'scheduled',
+                },
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Monthly anchors from start to expected end, each with the date it
+     * currently resolves to after reschedules. Empty for an inactive or
+     * undated plan.
+     *
+     * @param  iterable<int, FollowUpReschedule>|null  $planReschedules  pre-fetched; queried when null
+     * @return list<array{original: string, date: CarbonImmutable}>
+     */
+    private static function anchors(TreatmentPlan $plan, ?iterable $planReschedules): array
+    {
+        if ($plan->status !== 'active' || $plan->start_date === null || $plan->expected_end_date === null) {
+            return [];
+        }
+
+        $start = CarbonImmutable::parse($plan->start_date);
+        $end = CarbonImmutable::parse($plan->expected_end_date);
+        if ($start->gt($end)) {
+            return [];
+        }
+
+        // Latest reschedule wins per original anchor date. Queried directly —
+        // the model has no hasMany relation, and the hub pre-fetches its rows
+        // in bulk to avoid N+1.
+        $overrides = self::overrides(
+            $planReschedules ?? FollowUpReschedule::query()
+                ->where('treatment_plan_id', $plan->id)
+                ->orderByDesc('id')
+                ->get()
+                ->all(),
+        );
+
+        $anchors = [];
+        for ($d = $start->copy(); $d->lte($end); $d = $d->addMonth()) {
+            $key = $d->toDateString();
+            // Resolve reschedule chains: the hub reschedules from the date it
+            // currently displays, so a follow-up moved twice quotes the first
+            // move's output, not the original anchor.
+            $anchors[] = ['original' => $key, 'date' => CarbonImmutable::parse(self::resolveChain($key, $overrides))];
+        }
+
+        return $anchors;
     }
 
     /**

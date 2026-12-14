@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\API;
 
+use App\Http\Requests\VoidDispensingRequest;
+use App\Models\MedicationDispensing;
 use App\Models\TreatmentPlan;
 use App\Services\Medication\PatientSupplyService;
 use App\Support\Audit;
@@ -15,6 +17,7 @@ use Illuminate\Http\Request;
  *   GET  /patient-supplies                   → every patient on active treatment + summary
  *   POST /patient-supplies/{plan}/dispense   → dispense / refill tablets to the patient
  *   GET  /patient-supplies/{plan}/dispensings → dispense & refill history
+ *   POST /patient-supplies/dispensings/{dispensing}/void → void a hand-out entered by mistake
  */
 class PatientSupplyController extends BaseApiController
 {
@@ -22,16 +25,7 @@ class PatientSupplyController extends BaseApiController
 
     public function index(Request $request): JsonResponse
     {
-        $plans = TreatmentPlan::query()
-            ->where('status', 'active')
-            ->whereHas('patient')
-            ->with('patient.user:id,name')
-            ->orderByDesc('start_date')
-            ->get()
-            // One row per patient: their latest active plan.
-            ->unique('patient_id')
-            ->sortBy('patient_id')
-            ->values();
+        $plans = $this->supply->activePlans();
 
         if ($search = trim((string) $request->input('search'))) {
             $needle = mb_strtolower($search);
@@ -43,21 +37,12 @@ class PatientSupplyController extends BaseApiController
 
         $snapshots = $this->supply->snapshots($plans);
         $rows = $plans->map(fn (TreatmentPlan $p) => $this->serialize($p, $snapshots[$p->id]))->values();
-        $tracked = $rows->where('tracked', true);
 
         $statusFilter = $request->input('supply_status');
 
         return $this->success(data: [
             'items' => $statusFilter ? $rows->where('supply_status', $statusFilter)->values() : $rows,
-            'summary' => [
-                'patients_on_treatment' => $rows->count(),
-                'not_dispensed' => $rows->where('tracked', false)->count(),
-                'low' => $tracked->where('supply_status', PatientSupplyService::STATUS_LOW)->count(),
-                'critical' => $tracked->where('supply_status', PatientSupplyService::STATUS_CRITICAL)->count(),
-                'out' => $tracked->where('supply_status', PatientSupplyService::STATUS_OUT)->count(),
-                'low_days' => PatientSupplyService::lowDays(),
-                'critical_days' => PatientSupplyService::criticalDays(),
-            ],
+            'summary' => PatientSupplyService::summarize($snapshots),
             // So the dispense form can preview tablets a day as the weight is typed.
             'weight_bands' => PatientSupplyService::weightBands(),
         ], message: 'Patient medicine supply retrieved successfully.');
@@ -103,26 +88,44 @@ class PatientSupplyController extends BaseApiController
 
     public function dispensings(TreatmentPlan $plan): JsonResponse
     {
-        $rows = $plan->dispensings()->with('dispensedBy:id,name')->get()
-            ->map(fn ($d) => [
+        $rows = $plan->dispensings()->with(['dispensedBy:id,name', 'voidedBy:id,name'])->get()
+            ->map(fn (MedicationDispensing $d) => [
                 'id' => $d->id,
                 'type' => $d->type,
                 'quantity' => $d->quantity,
                 'notes' => $d->notes,
                 'dispensed_by' => $d->dispensedBy?->name,
                 'created_at' => $d->created_at?->toIso8601String(),
+                'voided_at' => $d->voided_at?->toIso8601String(),
+                'voided_by' => $d->voidedBy?->name,
+                'void_reason' => $d->void_reason,
             ]);
 
         return $this->success(data: $rows, message: 'Dispensing history retrieved successfully.');
     }
 
-    /** Same fallback the monitoring and reports pages use. */
+    public function void(VoidDispensingRequest $request, MedicationDispensing $dispensing): JsonResponse
+    {
+        $this->supply->void($dispensing, $request->validated('reason'), $request->user());
+
+        $plan = $dispensing->treatmentPlan()->with('patient.user:id,name')->firstOrFail();
+
+        Audit::log(
+            $request,
+            'medication.dispensing_voided',
+            "Voided {$dispensing->type} of {$dispensing->quantity} FDC tablets for {$this->patientName($plan)}: {$dispensing->void_reason}",
+            $dispensing,
+        );
+
+        return $this->success(
+            data: ['item' => $this->serialize($plan, $this->supply->snapshot($plan))],
+            message: "Voided {$dispensing->quantity} tablets.",
+        );
+    }
+
     private function patientName(TreatmentPlan $p): string
     {
-        $patient = $p->patient;
-
-        return trim(($patient?->first_name ?? '').' '.($patient?->last_name ?? ''))
-            ?: ($patient?->user?->name ?? 'Unnamed patient');
+        return $p->patient?->displayName() ?? 'Unnamed patient';
     }
 
     private function serialize(TreatmentPlan $p, array $snapshot): array

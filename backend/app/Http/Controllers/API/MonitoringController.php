@@ -9,6 +9,7 @@ use App\Models\SymptomLog;
 use App\Support\Adherence;
 use App\Support\AppSettings;
 use App\Support\Symptoms;
+use App\Support\TreatmentRisk;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -226,7 +227,6 @@ class MonitoringController extends BaseApiController
         if ($plan) {
             $start = CarbonImmutable::parse($plan->start_date)->startOfDay();
             $expectedEnd = CarbonImmutable::parse($plan->expected_end_date)->startOfDay();
-            $actualEnd = $plan->actual_end_date ? CarbonImmutable::parse($plan->actual_end_date) : null;
 
             // Carbon 3 diffs are signed: always measure earlier → later.
             $totalDays = max(1, (int) $start->diffInDays($expectedEnd) + 1);
@@ -234,22 +234,7 @@ class MonitoringController extends BaseApiController
             $progressPct = $plan->status === 'completed' ? 100 : intdiv($elapsed * 100, $totalDays);
             $daysRemaining = $plan->status === 'completed' ? 0 : max(0, (int) $today->diffInDays($expectedEnd));
 
-            // Risk flags — most severe first (bands from Settings → Clinical rules)
-            $highBelow = AppSettings::int('clinical.risk_high_below', 80);
-            $watchBelow = AppSettings::int('clinical.risk_watch_below', 90);
-            $riskRate = $toDate['rate'];
-            $risk = 'on_track';
-            if ($plan->status === 'discontinued') {
-                $risk = 'discontinued';
-            } elseif ($plan->status === 'interrupted') {
-                $risk = 'interrupted';
-            } elseif ($plan->status === 'active' && $expectedEnd->lt($today) && $actualEnd === null) {
-                $risk = 'overdue';
-            } elseif ($plan->status === 'active' && $riskRate !== null && $riskRate < $highBelow) {
-                $risk = 'high_risk';
-            } elseif ($plan->status === 'active' && $riskRate !== null && $riskRate < $watchBelow) {
-                $risk = 'watch';
-            }
+            $risk = TreatmentRisk::for($plan, $toDate['rate'], $today);
 
             $progress = [
                 'start_date' => $start->toDateString(),

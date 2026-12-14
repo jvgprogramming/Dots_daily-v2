@@ -93,6 +93,7 @@ class RegimenPrescriptionTest extends TestCase
             'first_name' => 'Juan',
             'date_of_birth' => '1990-05-01',
             'gender' => 'male',
+            'weight_kg' => 55,
             'address' => 'Manila',
             'notification' => ['reason' => 'new', 'facility_name' => 'Clinic A'],
             'diagnosis' => ['diagnosis_type' => 'tb_disease', 'diagnosis_date' => '2026-01-10'],

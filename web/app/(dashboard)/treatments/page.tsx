@@ -27,6 +27,7 @@ import {
   TreatmentUpdateModal,
   type TreatmentUpdateTarget,
 } from "@/components/features/treatments/TreatmentUpdateModal";
+import { FollowUpCalendar } from "@/components/features/treatments/FollowUpCalendar";
 import { optionLabel, TREATMENT_OUTCOME_OPTIONS } from "@/lib/treatment-options";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -132,12 +133,15 @@ function SummaryCard({
 }
 
 // ─── Reschedule modal ───
+type RescheduleTarget = Pick<TreatmentRecord, "id" | "patient_name" | "plan_name" | "next_follow_up" | "last_reschedule">;
+
 function RescheduleModal({
   record,
   onClose,
   onSuccess,
 }: {
-  record: TreatmentRecord;
+  /** `next_follow_up` is the visit being moved: the next one, or a calendar day's. */
+  record: RescheduleTarget;
   onClose: () => void;
   onSuccess: (message: string) => void;
 }) {
@@ -273,7 +277,9 @@ export default function TreatmentsPage() {
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<TreatmentsStatusFilter>("all");
-  const [rescheduleTarget, setRescheduleTarget] = useState<TreatmentRecord | null>(null);
+  const [rescheduleTarget, setRescheduleTarget] = useState<RescheduleTarget | null>(null);
+  // Bumped after a reschedule so the calendar refetches its month.
+  const [calendarVersion, setCalendarVersion] = useState(0);
   const [updateTarget, setUpdateTarget] = useState<TreatmentUpdateTarget | null>(null);
   const [profile, setProfile] = useState<{ open: boolean; patientId: number | null }>({
     open: false,
@@ -316,6 +322,7 @@ export default function TreatmentsPage() {
 
   const handleRescheduleSuccess = (message: string) => {
     setRescheduleTarget(null);
+    setCalendarVersion((v) => v + 1);
     setToast(message);
     setTimeout(() => setToast(""), 5000);
     setRefreshing(true);
@@ -600,6 +607,23 @@ export default function TreatmentsPage() {
           </>
         )}
       </div>
+
+      {/* ── Follow-up Calendar (anchor target for the dashboard watchlist) ── */}
+      <section id="follow-up-calendar" className="scroll-mt-4 space-y-3">
+        <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-text-primary">Follow-up Calendar</h2>
+        <FollowUpCalendar
+          version={calendarVersion}
+          onReschedule={(e) =>
+            setRescheduleTarget({
+              id: e.plan_id,
+              patient_name: e.patient_name,
+              plan_name: e.plan_name,
+              next_follow_up: e.date,
+              last_reschedule: null,
+            })
+          }
+        />
+      </section>
 
       {/* ── Follow-up Schedule ── */}
       <section className="space-y-3">

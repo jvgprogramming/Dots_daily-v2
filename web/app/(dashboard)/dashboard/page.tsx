@@ -50,6 +50,7 @@ import {
   Cell,
 } from "recharts";
 import { getDashboardStats } from "@/lib/services/dashboard";
+import { PatientWatchlist } from "@/components/features/dashboard/PatientWatchlist";
 import type {
   DashboardStat,
   DashboardStatsData,
@@ -322,6 +323,9 @@ export default function DashboardPage() {
             );
           })}
       </motion.div>
+
+      {/* ── Patient watchlist: who needs attention, one click to a quick view ── */}
+      <PatientWatchlist />
 
       {/* ── Charts Row: adherence is the lead panel ── */}
       <div className="grid gap-4 sm:gap-5 lg:grid-cols-5">

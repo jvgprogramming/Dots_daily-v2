@@ -129,37 +129,6 @@ function RiskPreview({ watch, high }: { watch: number; high: number }) {
   );
 }
 
-// ═══ Inventory ═══
-export function InventorySection({ form }: { form: GroupForm }) {
-  return (
-    <Card title="Medication Inventory" description="Stock thresholds and how verified doses affect stock.">
-      <div className="grid gap-4 sm:grid-cols-2">
-        <SettingField label="Default reorder level" hint="Applied to newly registered medicines with no reorder level entered." updatedBy={form.entry("low_stock_default")}>
-          <BoundInput form={form} k="low_stock_default" type="number" min={0} />
-        </SettingField>
-        <SettingField label="Near-expiry window (days)" hint="Medicines expiring within this window are flagged on the dashboard and inventory." updatedBy={form.entry("near_expiry_days")}>
-          <BoundInput form={form} k="near_expiry_days" type="number" min={1} max={730} />
-        </SettingField>
-      </div>
-      <div className="mt-4 space-y-3">
-        <ToggleRow
-          label="Deduct stock when a dose is verified"
-          hint="Verifying a dose subtracts its quantity (default 1) from the medicine's stock and records it in the stock ledger."
-          checked={form.bool("auto_deduct_on_verify")}
-          onChange={(v) => form.set("auto_deduct_on_verify", v)}
-        />
-        <ToggleRow
-          label="Expiry alerts"
-          hint="Show near-expiry and expired medicines in dashboard alerts."
-          checked={form.bool("expiry_alert_enabled")}
-          onChange={(v) => form.set("expiry_alert_enabled", v)}
-        />
-      </div>
-      <SaveBar form={form} />
-    </Card>
-  );
-}
-
 // ═══ Notifications ═══
 const PLACEHOLDERS = ["{patient}", "{count}", "{date}", "{time}"];
 

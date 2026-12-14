@@ -170,6 +170,7 @@ class RegistrationCorrectionTest extends TestCase
             'first_name' => 'Juan',
             'date_of_birth' => '1990-05-01',
             'gender' => 'male',
+            'weight_kg' => 55,
             'address' => 'Manila',
             'notification' => ['reason' => 'new', 'facility_name' => 'Clinic A'],
             'laboratory_tests' => [

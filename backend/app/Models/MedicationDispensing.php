@@ -14,11 +14,31 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'quantity',
     'notes',
     'dispensed_by',
+    'voided_at',
+    'voided_by',
+    'void_reason',
 ])]
 class MedicationDispensing extends Model
 {
     public const TYPE_INITIAL = 'initial';
+
     public const TYPE_REFILL = 'refill';
+
+    public function isVoided(): bool
+    {
+        return $this->voided_at !== null;
+    }
+
+    /** Hand-outs that count toward the patient's supply. */
+    public function scopeNotVoided($query)
+    {
+        return $query->whereNull('voided_at');
+    }
+
+    public function voidedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'voided_by');
+    }
 
     public function treatmentPlan(): BelongsTo
     {
@@ -37,6 +57,6 @@ class MedicationDispensing extends Model
 
     protected function casts(): array
     {
-        return ['quantity' => 'integer'];
+        return ['quantity' => 'integer', 'voided_at' => 'datetime'];
     }
 }

@@ -16,7 +16,6 @@ import {
   Check,
   ClipboardList,
   Download,
-  Package,
   ShieldCheck,
   Stethoscope,
   Users,
@@ -32,7 +31,6 @@ import type { GroupForm } from "@/components/features/settings/shared";
 import {
   ClinicalSection,
   FacilitySection,
-  InventorySection,
   NotificationsSection,
   ReportsSection,
   SecurityPolicySection,
@@ -42,7 +40,7 @@ import { ProtocolsSection } from "@/components/features/settings/ProtocolsSectio
 import { UsersSection } from "@/components/features/settings/UsersSection";
 import { SecurityAuditPanels } from "@/components/features/settings/AuditSection";
 
-type SectionKey = "facility" | "users" | "clinical" | "protocols" | "vot" | "inventory" | "notifications" | "security" | "reports";
+type SectionKey = "facility" | "users" | "clinical" | "protocols" | "vot" | "notifications" | "security" | "reports";
 
 const SECTIONS: { key: SectionKey; label: string; icon: React.ElementType; description: string }[] = [
   { key: "facility", label: "Facility", icon: Building2, description: "Clinic identity, contact details, and default schedule." },
@@ -50,7 +48,6 @@ const SECTIONS: { key: SectionKey; label: string; icon: React.ElementType; descr
   { key: "clinical", label: "Clinical Rules", icon: ClipboardList, description: "Late-dose threshold, adherence formula, and risk bands." },
   { key: "protocols", label: "Treatment Protocols", icon: Stethoscope, description: "Regimens, phase lengths, weight-band dosing, and outcomes." },
   { key: "vot", label: "Video-Observed Therapy", icon: Video, description: "Recording instructions, accepted proof, and upload limits for VOT patients." },
-  { key: "inventory", label: "Inventory", icon: Package, description: "Reorder levels, expiry window, and stock deduction." },
   { key: "notifications", label: "Notifications", icon: BellRing, description: "Missed-dose escalation, quiet hours, and message templates." },
   { key: "security", label: "Security & Audit", icon: ShieldCheck, description: "Password and session policy, login activity, and the audit log." },
   { key: "reports", label: "Reports", icon: Download, description: "Default ranges, filters, and export preferences." },
@@ -208,7 +205,6 @@ export default function SettingsPage() {
               {section === "clinical" && <ClinicalSection form={formFor("clinical")} />}
               {section === "protocols" && <ProtocolsSection form={formFor("protocols")} />}
               {section === "vot" && <VotSettingsSection form={formFor("vot")} />}
-              {section === "inventory" && <InventorySection form={formFor("inventory")} />}
               {section === "notifications" && <NotificationsSection form={formFor("notifications")} />}
               {section === "security" && (
                 <div className="space-y-6">

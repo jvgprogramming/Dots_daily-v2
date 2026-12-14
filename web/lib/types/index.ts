@@ -533,6 +533,10 @@ export interface MedicationDispensing {
   notes: string | null;
   dispensed_by: string | null;
   created_at: string;
+  /** Set when the hand-out was voided; it no longer counts toward the supply. */
+  voided_at: string | null;
+  voided_by: string | null;
+  void_reason: string | null;
 }
 
 export interface MedicationStockMovement {
@@ -767,6 +771,42 @@ export interface DashboardRecentPatient {
   status: string;
 }
 
+/** One patient on active treatment in the dashboard watchlist. */
+export interface IWatchlistPatient {
+  patient_id: number;
+  plan_id: number;
+  patient_name: string;
+  health_id_number: string | null;
+  regimen_type: string | null;
+  phase: string | null;
+  treatment_day: number | null;
+  treatment_total_days: number | null;
+  /** Plan start → today, the basis for `risk` (same as Monitoring). */
+  adherence_to_date: number | null;
+  risk: MonitoringRisk;
+  last_dose_date: string | null;
+  /** taken | late | missed | skipped | flagged | unverified */
+  last_dose_status: string | null;
+  missed_days_recent: number;
+  supply_status: SupplyStatus;
+  supply_days_remaining: number | null;
+  supply_remaining: number | null;
+  supply_run_out_date: string | null;
+  next_follow_up: string | null;
+  next_follow_up_status: "overdue" | "due" | "scheduled" | "none";
+  red_flag_symptoms_recent: number;
+  pending_vot_reviews: number;
+  attention_reasons: string[];
+  attention_score: number;
+  needs_attention: boolean;
+}
+
+export interface IWatchlistData {
+  items: IWatchlistPatient[];
+  /** Days looked back for missed doses and red-flag symptoms. */
+  recent_days: number;
+}
+
 export interface DashboardStatsData {
   stats: DashboardStat[];
   adherence_trend: DashboardAdherencePoint[];
@@ -933,6 +973,28 @@ export interface TreatmentsSummary {
   completed_plans: number;
   adherence_rate: number | null;
   total_records: number;
+}
+
+/** One follow-up visit on the calendar (Treatments page). */
+export interface IFollowUpEvent {
+  date: string;
+  /** The monthly anchor the visit came from; differs from `date` when rescheduled. */
+  original_date: string;
+  rescheduled: boolean;
+  /** past (attendance isn't recorded, so not called missed) | due (within the due-soon window) | scheduled */
+  status: "past" | "due" | "scheduled";
+  plan_id: number;
+  patient_id: number;
+  patient_name: string;
+  plan_name: string;
+  phase: string | null;
+}
+
+export interface IFollowUpCalendarData {
+  from: string;
+  to: string;
+  due_soon_days: number;
+  events: IFollowUpEvent[];
 }
 
 export interface TreatmentsData {

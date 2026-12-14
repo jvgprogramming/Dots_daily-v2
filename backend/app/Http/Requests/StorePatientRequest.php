@@ -65,7 +65,8 @@ class StorePatientRequest extends FormRequest
             'name_extension' => ['nullable', 'string', 'max:20'],
             'date_of_birth' => ['required', 'date', 'before:today'],
             'gender' => ['required', 'string', 'in:male,female,other'],
-            'weight_kg' => ['nullable', 'numeric', 'min:1', 'max:500'],
+            // Needed for weight-band dosing when tablets are dispensed.
+            'weight_kg' => ['required', 'numeric', 'min:1', 'max:500'],
             'civil_status' => ['nullable', 'string', 'max:20'],
             'nationality' => ['nullable', 'string', 'max:100'],
             'address' => ['required', 'string', 'max:500'],
@@ -141,6 +142,7 @@ class StorePatientRequest extends FormRequest
             'date_of_birth.required' => 'Date of birth is required.',
             'gender.required' => 'Sex is required.',
             'address.required' => 'Permanent address is required.',
+            'weight_kg.required' => 'Weight is required for weight-based dosing.',
             'weight_kg.numeric' => 'Weight must be a number.',
             'weight_kg.min' => 'Weight must be at least 1 kg.',
             'weight_kg.max' => 'Weight cannot exceed 500 kg.',

@@ -9,13 +9,13 @@ use App\Http\Controllers\API\Auth\ResetPasswordController;
 use App\Http\Controllers\API\DashboardController;
 use App\Http\Controllers\API\DoseVerificationController;
 use App\Http\Controllers\API\MedicationInventoryController;
-use App\Http\Controllers\API\PatientSupplyController;
 use App\Http\Controllers\API\MobileDoseLogController;
 use App\Http\Controllers\API\MobileSymptomController;
 use App\Http\Controllers\API\MobileVotController;
 use App\Http\Controllers\API\MonitoringController;
 use App\Http\Controllers\API\NotificationController;
 use App\Http\Controllers\API\PatientController;
+use App\Http\Controllers\API\PatientSupplyController;
 use App\Http\Controllers\API\ProofMediaController;
 use App\Http\Controllers\API\ReportsController;
 use App\Http\Controllers\API\SearchController;
@@ -73,6 +73,7 @@ Route::prefix('v1')->group(function () {
 
         // Dashboard (Admin)
         Route::get('/dashboard/stats', [DashboardController::class, 'stats'])->middleware('role:admin');
+        Route::get('/dashboard/watchlist', [DashboardController::class, 'watchlist'])->middleware('role:admin');
 
         // Global search (Admin)
         Route::get('/search', [SearchController::class, 'index'])->middleware('role:admin');
@@ -128,6 +129,7 @@ Route::prefix('v1')->group(function () {
         Route::put('/patients/{patient}/vot-enrollment', [VotEnrollmentController::class, 'update'])->middleware('role:admin,staff');
 
         Route::get('/treatments', [TreatmentsController::class, 'index'])->middleware('role:admin,staff');
+        Route::get('/treatments/follow-up-calendar', [TreatmentsController::class, 'followUpCalendar'])->middleware('role:admin,staff');
         Route::put('/treatments/{plan}', [TreatmentsController::class, 'updateTreatment'])->middleware('role:admin,staff');
         Route::post('/treatments/{plan}/reschedule-follow-up', [TreatmentsController::class, 'rescheduleFollowUp'])
             ->middleware('role:admin,staff');
@@ -147,6 +149,7 @@ Route::prefix('v1')->group(function () {
             Route::get('/', [PatientSupplyController::class, 'index']);
             Route::post('{plan}/dispense', [PatientSupplyController::class, 'dispense']);
             Route::get('{plan}/dispensings', [PatientSupplyController::class, 'dispensings']);
+            Route::post('dispensings/{dispensing}/void', [PatientSupplyController::class, 'void']);
         });
 
         // Patient Routes (Admin + Staff)

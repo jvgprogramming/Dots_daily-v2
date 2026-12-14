@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\API;
 
+use App\Http\Requests\FollowUpCalendarRequest;
 use App\Models\FollowUpReschedule;
 use App\Models\MedicationLog;
 use App\Models\TreatmentPlan;
@@ -29,6 +30,51 @@ use Illuminate\Validation\Rule;
  */
 class TreatmentsController extends BaseApiController
 {
+    /**
+     * Follow-up visits of every active plan within a date range, for the
+     * calendar. Dates come from {@see FollowUps::datesFor()}, the same logic
+     * as the hub's next-follow-up column and the patient's app.
+     */
+    public function followUpCalendar(FollowUpCalendarRequest $request): JsonResponse
+    {
+        $from = CarbonImmutable::parse($request->validated('from'))->startOfDay();
+        $to = CarbonImmutable::parse($request->validated('to'))->startOfDay();
+        $today = CarbonImmutable::today();
+
+        $plans = TreatmentPlan::query()
+            ->where('status', 'active')
+            ->whereHas('patient')
+            ->with('patient.user:id,name')
+            ->get();
+
+        $reschedulesByPlan = FollowUpReschedule::query()
+            ->whereIn('treatment_plan_id', $plans->pluck('id'))
+            ->orderByDesc('id')
+            ->get()
+            ->groupBy('treatment_plan_id');
+
+        $events = $plans
+            ->flatMap(fn (TreatmentPlan $plan) => array_map(
+                fn (array $visit) => $visit + [
+                    'plan_id' => $plan->id,
+                    'patient_id' => $plan->patient_id,
+                    'patient_name' => $plan->patient->displayName(),
+                    'plan_name' => $plan->plan_name,
+                    'phase' => $plan->phase,
+                ],
+                FollowUps::datesFor($plan, $from, $to, $today, $reschedulesByPlan->get($plan->id)?->all() ?? []),
+            ))
+            ->sortBy([['date', 'asc'], ['patient_name', 'asc']])
+            ->values();
+
+        return $this->success(data: [
+            'from' => $from->toDateString(),
+            'to' => $to->toDateString(),
+            'due_soon_days' => FollowUps::dueSoonDays(),
+            'events' => $events,
+        ], message: 'Follow-up calendar retrieved successfully.');
+    }
+
     public function index(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -88,7 +134,7 @@ class TreatmentsController extends BaseApiController
         $records = $plans->map(function (TreatmentPlan $plan) use ($adherence, $reschedulesByPlan, $today, $hubWindow) {
             $patient = $plan->patient;
             $name = $patient
-                ? (trim(($patient->first_name ?? '') . ' ' . ($patient->last_name ?? '')) ?: ($patient->user?->name ?? 'Unnamed patient'))
+                ? (trim(($patient->first_name ?? '').' '.($patient->last_name ?? '')) ?: ($patient->user?->name ?? 'Unnamed patient'))
                 : 'Unknown patient';
 
             $planReschedules = $reschedulesByPlan->get($plan->id) ?? collect();
@@ -229,7 +275,7 @@ class TreatmentsController extends BaseApiController
         ]);
 
         $changes = [];
-        $plan = DB::transaction(function () use ($data, $plan, $request, &$changes) {
+        $plan = DB::transaction(function () use ($data, $plan, &$changes) {
             $planFields = collect($data)
                 ->only(['regimen_type', 'regimen_type_end', 'phase', 'status', 'outcome', 'outcome_date', 'outcome_reason', 'notes'])
                 ->all();
@@ -240,7 +286,7 @@ class TreatmentsController extends BaseApiController
                 unset($planFields['phase']);
             }
 
-            if (!empty($planFields)) {
+            if (! empty($planFields)) {
                 $plan->update($planFields);
                 $changes += Audit::diff($plan)['changes'] ?? [];
             }
@@ -294,7 +340,7 @@ class TreatmentsController extends BaseApiController
         $record = [
             'id' => $plan->id,
             'patient_id' => $plan->patient_id,
-            'patient_name' => trim(($plan->patient->first_name ?? '') . ' ' . ($plan->patient->last_name ?? '')) ?: ($plan->patient->user?->name ?? 'Unnamed patient'),
+            'patient_name' => trim(($plan->patient->first_name ?? '').' '.($plan->patient->last_name ?? '')) ?: ($plan->patient->user?->name ?? 'Unnamed patient'),
             'plan_name' => $plan->plan_name,
             'regimen_type' => $plan->regimen_type,
             'regimen_type_end' => $plan->regimen_type_end,
