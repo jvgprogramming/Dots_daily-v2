@@ -12,11 +12,11 @@ The Medication page now tracks how many medicine tablets each patient has at hom
 
 2. One 4-in-1 tablet per patient
 
-The hospital gives TB patients a single 4-in-1 combination tablet (FDC), so the system no longer lists the four TB drugs separately. Each patient has one tablet count for their whole treatment plan. Before the first hand-out, the system suggests how many tablets a day the patient should take, based on their body weight and the weight bands in Settings. For example, a 60 kg patient is suggested 4 tablets a day. Staff can change this number when they hand out tablets. If a patient has no weight on file, no suggestion is shown and staff type the number in.
+The hospital gives TB patients a single 4-in-1 combination tablet (FDC), so the system no longer lists the four TB drugs separately. Each patient has one tablet count for their whole treatment plan. How many tablets a patient takes a day depends on their body weight. The weight ranges and tablet counts are set in Settings → Protocols → Weight-band Dosing, with separate counts for the intensive and continuation phases. For example, with the default settings a 60 kg patient in the intensive phase takes 4 tablets a day. Admins can add, change or remove weight ranges there at any time. A range runs up to just below the next whole kilogram, so "25 to 37 kg" also covers 37.9 kg.
 
 3. Dispensing and refilling tablets
 
-Staff hand out tablets with the "Dispense" button on the patient's row. They enter how many tablets they are giving, how many the patient takes a day, and an optional note. The first hand-out starts tracking the patient's supply. Every later one is a refill that adds to what the patient already has, and the button then reads "Refill". Before saving, the form shows roughly how many days the tablets will last. Each hand-out is saved with who gave it and when, and is also written to the system's activity (audit) log. Only admin and staff accounts can dispense; patients cannot reach these screens. Handing out tablets does not change the old stockroom count, because stock is no longer tracked.
+Staff hand out tablets with the "Dispense" button on the patient's row. They enter the patient's current weight (filled in from the patient's record), the number of days the tablets should last, and an optional note. Days start at 30, because a refill usually lasts one month. The system looks up tablets per day from the weight ranges in Settings and the patient's treatment phase, then works out the total. For example, 52 kg in the intensive phase gives 3 tablets a day × 30 days = 90 tablets. The form shows this calculation before saving. If the weight entered is different from the one on file, the patient's record is updated and the change is written to the audit log. If no weight range covers the weight entered, the form shows a warning and the tablets cannot be dispensed until a range is added in Settings. The first hand-out starts tracking the patient's supply. Every later one is a refill that adds to what the patient already has, and the button then reads "Refill". Before saving, the form shows roughly how many days the tablets will last. Each hand-out is saved with who gave it and when, and is also written to the system's activity (audit) log. Only admin and staff accounts can dispense; patients cannot reach these screens. Handing out tablets does not change the old stockroom count, because stock is no longer tracked.
 
 4. Automatic remaining-tablet count
 
@@ -36,7 +36,7 @@ The system has an older setting, "Deduct stock when a dose is verified", that su
 
 8. Database changes
 
-The changes to the database are small and only add things; no existing data was changed or deleted. Each treatment plan gained two fields: how many tablets a day the patient takes, and the date their supply tracking started. A new table, "medication_dispensings", stores every hand-out and refill. Seven automated tests check the main rules: one row per patient, missed days not counted, each day counted once, refills adding up, low-supply warnings, no double stock deduction, and patients being blocked from these screens.
+The changes to the database are small and only add things; no existing data was changed or deleted. Each treatment plan gained two fields: how many tablets a day the patient takes, and the date their supply tracking started. A new table, "medication_dispensings", stores every hand-out and refill. Nine automated tests check the main rules: one row per patient, missed days not counted, each day counted once, refills adding up, low-supply warnings, tablets following the weight ranges in Settings (including the continuation phase), weights outside every range being rejected, no double stock deduction, and patients being blocked from these screens.
 
 
 PROBLEMS FOUND IN THE SYSTEM
@@ -50,7 +50,7 @@ PROBLEMS FOUND IN THE SYSTEM
 
 4. There is no way to undo or correct a hand-out. If a staff member types 600 instead of 60, the extra tablets stay on the patient's record. The only workaround is editing the database directly. An "undo" or "correct" action, with a required reason, should be added.
 
-5. Most patients have no body weight recorded (6 of 7 in the current data), so the system cannot suggest their tablets per day. Staff must type the dose by hand, which risks mistakes. Weight should be filled in during registration.
+5. Most patients have no body weight recorded (6 of 7 in the current data). Staff will have to weigh these patients and enter the weight the first time they dispense tablets. After that the weight is saved. Recording weight during registration would avoid this extra step.
 
 6. The "Refill By" date assumes the patient takes their tablets every day from today. If the patient misses days, the tablets last longer than the date shows. That is the safe direction (an early warning), but the date is an estimate.
 

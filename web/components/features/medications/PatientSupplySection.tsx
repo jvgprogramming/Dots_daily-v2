@@ -22,7 +22,7 @@ import {
   getDispensings,
   formatValidationErrors,
 } from "@/lib/services/medications";
-import type { PatientSupplyItem, PatientSupplySummary, SupplyStatus, MedicationDispensing } from "@/lib/types";
+import type { PatientSupplyItem, PatientSupplySummary, SupplyStatus, MedicationDispensing, WeightBand } from "@/lib/types";
 
 function SummaryCard({
   icon: Icon,
@@ -62,6 +62,24 @@ const SUPPLY_BADGES: Record<SupplyStatus, { label: string; variant: "success" | 
   out: { label: "Out of medicine", variant: "danger" },
 };
 
+/** A dispense or refill normally covers one month. */
+const REFILL_DAYS = 30;
+
+/**
+ * Tablets a day for a weight and phase — mirrors PatientSupplyService::tabletsPerDay
+ * on the server (which has the final say). "To 37 kg" covers everything below 38 kg.
+ */
+function tabletsPerDay(bands: WeightBand[], kg: number, phase: string | null): number | null {
+  if (!(kg > 0)) return null;
+  for (const b of bands) {
+    if (kg >= b.min_kg && (b.max_kg === null || kg < b.max_kg + 1)) {
+      const n = phase === "continuation" ? b.continuation_tablets : b.intensive_tablets;
+      return n > 0 ? n : null;
+    }
+  }
+  return null;
+}
+
 const selectClass =
   "flex h-10 w-full rounded-[10px] border border-border-default bg-bg-card px-4 py-2 text-sm text-text-primary transition-all duration-200 hover:border-border-strong focus:outline-none focus:ring-2 focus:ring-primary-400/25 focus:border-primary-500";
 
@@ -85,8 +103,9 @@ export function PatientSupplySection() {
 
   // ── Dispense modal ──
   const [dispensing, setDispensing] = useState<PatientSupplyItem | null>(null);
-  const [qty, setQty] = useState(0);
-  const [perDay, setPerDay] = useState(1);
+  const [bands, setBands] = useState<WeightBand[]>([]);
+  const [weight, setWeight] = useState("");
+  const [days, setDays] = useState(REFILL_DAYS);
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
@@ -103,6 +122,7 @@ export function PatientSupplySection() {
       const res = await getPatientSupplies({ search, supply_status: statusFilter || undefined });
       setItems(res.data?.items ?? []);
       setSummary(res.data?.summary ?? null);
+      setBands(res.data?.weight_bands ?? []);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to load patient supply");
     } finally {
@@ -121,8 +141,8 @@ export function PatientSupplySection() {
 
   const openDispense = (item: PatientSupplyItem) => {
     setDispensing(item);
-    setPerDay(item.units_per_day ?? 1);
-    setQty(0);
+    setWeight(item.weight_kg !== null ? String(item.weight_kg) : "");
+    setDays(REFILL_DAYS);
     setNotes("");
     setFormError("");
   };
@@ -132,7 +152,7 @@ export function PatientSupplySection() {
     setSaving(true);
     setFormError("");
     try {
-      await dispenseToPatient(dispensing.id, { quantity: qty, units_per_day: perDay, notes: notes || undefined });
+      await dispenseToPatient(dispensing.id, { weight_kg: Number(weight), days, notes: notes || undefined });
       setDispensing(null);
       await load();
     } catch (err: unknown) {
@@ -235,7 +255,9 @@ export function PatientSupplySection() {
   ];
 
   const unit = "tablets";
-  const daysCovered = perDay > 0 ? Math.floor(qty / perDay) : 0;
+  const weightKg = Number(weight);
+  const perDay = dispensing ? tabletsPerDay(bands, weightKg, dispensing.phase) : null;
+  const total = perDay !== null && days > 0 ? perDay * days : 0;
 
   return (
     <section className="space-y-4">
@@ -316,17 +338,25 @@ export function PatientSupplySection() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="text-xs font-medium text-text-secondary mb-1.5 block">Quantity to dispense *</label>
+                <label className="text-xs font-medium text-text-secondary mb-1.5 block">Patient weight *</label>
                 <div className="flex items-center gap-2">
-                  <Input type="number" min={1} value={qty} onChange={(e) => setQty(Number(e.target.value))} />
-                  <span className="shrink-0 text-xs text-text-tertiary">{unit}</span>
+                  <Input
+                    type="number"
+                    min={1}
+                    step="0.1"
+                    placeholder="e.g. 52"
+                    value={weight}
+                    onChange={(e) => setWeight(e.target.value)}
+                  />
+                  <span className="shrink-0 text-xs text-text-tertiary">kg</span>
                 </div>
+                <p className="mt-1 text-[11px] text-text-tertiary">Saved to the patient&apos;s record if changed.</p>
               </div>
               <div>
-                <label className="text-xs font-medium text-text-secondary mb-1.5 block">Tablets per day *</label>
+                <label className="text-xs font-medium text-text-secondary mb-1.5 block">Days of supply *</label>
                 <div className="flex items-center gap-2">
-                  <Input type="number" min={1} value={perDay} onChange={(e) => setPerDay(Number(e.target.value))} />
-                  <span className="shrink-0 text-xs text-text-tertiary">{unit}/day</span>
+                  <Input type="number" min={1} value={days} onChange={(e) => setDays(Number(e.target.value))} />
+                  <span className="shrink-0 text-xs text-text-tertiary">days</span>
                 </div>
               </div>
               <div className="sm:col-span-2">
@@ -335,17 +365,28 @@ export function PatientSupplySection() {
               </div>
             </div>
 
-            {qty > 0 && (
-              <p className="text-xs text-text-tertiary">
-                Adds about {daysCovered} days of supply.
-              </p>
-            )}
+            {weight !== "" &&
+              (perDay !== null ? (
+                <div className="rounded-[10px] border border-border-light p-3 text-sm text-text-secondary">
+                  {weightKg} kg · {dispensing.phase === "continuation" ? "continuation" : "intensive"} phase →{" "}
+                  <span className="font-medium text-text-primary">{perDay} {unit}/day</span>
+                  {days > 0 && (
+                    <>
+                      {" "}× {days} days = <span className="font-semibold text-text-primary">{total} {unit}</span>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <Alert variant="warning">
+                  No weight band covers {weightKg} kg. Add one in Settings → Protocols → Weight-band Dosing.
+                </Alert>
+              ))}
 
             <div className="flex justify-end gap-3">
               <Button variant="outline" onClick={() => setDispensing(null)} disabled={saving}>
                 Cancel
               </Button>
-              <Button onClick={handleDispense} disabled={saving || qty < 1 || perDay < 1}>
+              <Button onClick={handleDispense} disabled={saving || total < 1}>
                 {saving ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />

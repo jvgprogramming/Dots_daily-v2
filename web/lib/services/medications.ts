@@ -4,6 +4,7 @@ import type {
   PatientSupplyItem,
   PatientSupplySummary,
   MedicationDispensing,
+  WeightBand,
 } from "@/lib/types";
 
 /**
@@ -26,7 +27,7 @@ export function formatValidationErrors(err: unknown): string {
 export async function getPatientSupplies(params?: {
   search?: string;
   supply_status?: string;
-}): Promise<ApiResponse<{ items: PatientSupplyItem[]; summary: PatientSupplySummary }>> {
+}): Promise<ApiResponse<{ items: PatientSupplyItem[]; summary: PatientSupplySummary; weight_bands: WeightBand[] }>> {
   const searchParams: Record<string, string> = {};
   if (params?.search) searchParams.search = params.search;
   if (params?.supply_status) searchParams.supply_status = params.supply_status;
@@ -35,10 +36,10 @@ export async function getPatientSupplies(params?: {
   });
 }
 
-/** Dispense (first time) or refill a patient's FDC tablets. */
+/** Dispense or refill FDC tablets: tablets a day come from the weight band, quantity = tablets a day × days. */
 export async function dispenseToPatient(
   planId: number,
-  payload: { quantity: number; units_per_day: number; notes?: string }
+  payload: { weight_kg: number; days: number; notes?: string }
 ): Promise<ApiResponse<{ item: PatientSupplyItem }>> {
   return api.post(`/patient-supplies/${planId}/dispense`, payload);
 }

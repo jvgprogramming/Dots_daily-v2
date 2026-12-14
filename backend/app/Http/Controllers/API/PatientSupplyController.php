@@ -58,21 +58,26 @@ class PatientSupplyController extends BaseApiController
                 'low_days' => PatientSupplyService::lowDays(),
                 'critical_days' => PatientSupplyService::criticalDays(),
             ],
+            // So the dispense form can preview tablets a day as the weight is typed.
+            'weight_bands' => PatientSupplyService::weightBands(),
         ], message: 'Patient medicine supply retrieved successfully.');
     }
 
     public function dispense(Request $request, TreatmentPlan $plan): JsonResponse
     {
+        // Tablets a day come from the weight band; quantity = tablets a day × days.
         $data = $request->validate([
-            'quantity' => ['required', 'integer', 'min:1', 'max:100000'],
-            'units_per_day' => ['required', 'integer', 'min:1', 'max:20'],
+            'weight_kg' => ['required', 'numeric', 'min:1', 'max:500'],
+            'days' => ['required', 'integer', 'min:1', 'max:180'],
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
 
+        $weightBefore = $plan->patient?->weight_kg;
+
         $dispensing = $this->supply->dispense(
             $plan,
-            (int) $data['quantity'],
-            (int) $data['units_per_day'],
+            (float) $data['weight_kg'],
+            (int) $data['days'],
             $data['notes'] ?? null,
             $request->user(),
         );
@@ -83,8 +88,11 @@ class PatientSupplyController extends BaseApiController
         Audit::log(
             $request,
             'medication.dispensed',
-            "{$verb} {$dispensing->quantity} FDC tablets to {$this->patientName($plan)}",
+            "{$verb} {$dispensing->quantity} FDC tablets ({$plan->units_per_day}/day × {$data['days']} days, {$data['weight_kg']} kg) to {$this->patientName($plan)}",
             $dispensing,
+            (float) $weightBefore !== (float) $data['weight_kg']
+                ? ['changes' => ['weight_kg' => ['from' => $weightBefore, 'to' => (float) $data['weight_kg']]]]
+                : [],
         );
 
         return $this->created(
@@ -125,6 +133,7 @@ class PatientSupplyController extends BaseApiController
             'patient_name' => $this->patientName($p),
             'regimen' => $p->regimen_type,
             'phase' => $p->phase,
+            'weight_kg' => $p->patient?->weight_kg !== null ? (float) $p->patient->weight_kg : null,
             ...$snapshot,
         ];
     }

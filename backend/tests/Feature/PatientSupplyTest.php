@@ -43,7 +43,7 @@ class PatientSupplyTest extends TestCase
         [$plan, $medication] = $this->plan(drugs: 1, stock: 0);
         Sanctum::actingAs($this->admin());
 
-        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['quantity' => 60, 'units_per_day' => 2])
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 30, 'days' => 30])
             ->assertCreated()
             ->assertJsonPath('data.item.remaining', 60)
             ->assertJsonPath('data.item.days_remaining', 30)
@@ -57,7 +57,7 @@ class PatientSupplyTest extends TestCase
     {
         [$plan] = $this->plan(drugs: 2);
         Sanctum::actingAs($this->admin());
-        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['quantity' => 60, 'units_per_day' => 3])
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 45, 'days' => 20])
             ->assertCreated();
 
         $pivots = $plan->treatmentPlanMedications;
@@ -80,25 +80,64 @@ class PatientSupplyTest extends TestCase
         [$plan] = $this->plan(drugs: 1);
         Sanctum::actingAs($this->admin());
 
-        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['quantity' => 6, 'units_per_day' => 1])
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 30, 'days' => 6])
             ->assertJsonPath('data.item.supply_status', 'low');
 
-        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['quantity' => 2, 'units_per_day' => 1])
-            ->assertJsonPath('data.item.remaining', 8)
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 30, 'days' => 2])
+            ->assertJsonPath('data.item.remaining', 16) // 12 + 2 days × 2 tablets
             ->assertJsonPath('data.item.supply_status', 'sufficient');
 
         $this->assertDatabaseHas('medication_dispensings', ['treatment_plan_id' => $plan->id, 'type' => 'refill']);
         $this->assertCount(2, $this->getJson("/api/v1/patient-supplies/{$plan->id}/dispensings")->json('data'));
     }
 
-    public function test_quantity_must_be_positive(): void
+    public function test_days_must_be_positive(): void
     {
         [$plan] = $this->plan(drugs: 1);
         Sanctum::actingAs($this->admin());
 
-        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['quantity' => 0, 'units_per_day' => 3])
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 60, 'days' => 0])
             ->assertUnprocessable()
-            ->assertJsonValidationErrors('quantity');
+            ->assertJsonValidationErrors('days');
+
+        $this->assertDatabaseCount('medication_dispensings', 0);
+    }
+
+    public function test_tablets_follow_the_weight_bands_in_settings_and_weight_is_saved(): void
+    {
+        // Custom bands: under 50 kg → 2 a day; 50 kg and up → 3 intensive / 6 continuation.
+        Setting::updateOrCreate(['group' => 'protocols', 'key' => 'weight_bands'], ['value' => json_encode([
+            ['min_kg' => 30, 'max_kg' => 49, 'intensive_tablets' => 2, 'continuation_tablets' => 2],
+            ['min_kg' => 50, 'max_kg' => null, 'intensive_tablets' => 3, 'continuation_tablets' => 6],
+        ])]);
+        AppSettings::flush();
+
+        [$plan] = $this->plan(drugs: 1);
+        Sanctum::actingAs($this->admin());
+
+        // 49.5 kg sits between "to 49" and "from 50": it belongs to the lower band.
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 49.5, 'days' => 30])
+            ->assertCreated()
+            ->assertJsonPath('data.item.units_per_day', 2)
+            ->assertJsonPath('data.item.remaining', 60);
+        $this->assertEquals(49.5, (float) $plan->patient->fresh()->weight_kg);
+
+        // Continuation phase uses its own column.
+        $plan->update(['phase' => 'continuation']);
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 55, 'days' => 10])
+            ->assertCreated()
+            ->assertJsonPath('data.item.units_per_day', 6);
+        $this->assertDatabaseHas('medication_dispensings', ['treatment_plan_id' => $plan->id, 'type' => 'refill', 'quantity' => 60]);
+    }
+
+    public function test_weight_outside_every_band_is_rejected(): void
+    {
+        [$plan] = $this->plan(drugs: 1);
+        Sanctum::actingAs($this->admin());
+
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 20, 'days' => 30])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('weight_kg');
 
         $this->assertDatabaseCount('medication_dispensings', 0);
     }
@@ -110,7 +149,7 @@ class PatientSupplyTest extends TestCase
 
         [$plan, $medication] = $this->plan(drugs: 1, stock: 100);
         Sanctum::actingAs($this->admin());
-        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['quantity' => 30, 'units_per_day' => 3])->assertCreated();
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 45, 'days' => 10])->assertCreated();
 
         $log = $this->log($plan->treatmentPlanMedications[0], now()->toDateString(), 'taken');
         $this->postJson("/api/v1/medication-logs/{$log->id}/verify")->assertOk();
@@ -124,7 +163,7 @@ class PatientSupplyTest extends TestCase
         Sanctum::actingAs(User::factory()->create(['role' => 'patient']));
 
         $this->getJson('/api/v1/patient-supplies')->assertForbidden();
-        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['quantity' => 1, 'units_per_day' => 1])->assertForbidden();
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['weight_kg' => 60, 'days' => 1])->assertForbidden();
     }
 
     private function admin(): User

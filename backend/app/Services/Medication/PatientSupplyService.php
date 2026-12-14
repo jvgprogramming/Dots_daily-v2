@@ -10,6 +10,7 @@ use App\Support\AppSettings;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * How many 4-in-1 FDC tablets each patient has left at home.
@@ -38,37 +39,68 @@ class PatientSupplyService
         return AppSettings::int('inventory.supply_critical_days', 3);
     }
 
-    /** FDC tablets a day for the patient's weight (Settings → weight bands), or null. */
-    public static function suggestedTabletsPerDay(?Patient $patient, ?string $phase): ?int
+    /** Settings → Protocols → Weight-band Dosing. */
+    public static function weightBands(): array
     {
-        $kg = $patient?->weight_kg;
-        if ($kg === null) {
-            return null;
-        }
+        return AppSettings::json('protocols.weight_bands');
+    }
+
+    /**
+     * FDC tablets a day for a body weight and treatment phase, from the weight
+     * bands in Settings. "To 37 kg" covers everything below 38 kg, so a weight
+     * like 37.5 kg never falls between two bands. Null when no band covers it.
+     */
+    public static function tabletsPerDay(float $kg, ?string $phase): ?int
+    {
         $key = $phase === 'continuation' ? 'continuation_tablets' : 'intensive_tablets';
-        foreach (AppSettings::json('protocols.weight_bands') as $band) {
-            $min = $band['min_kg'] ?? 0;
+        foreach (self::weightBands() as $band) {
+            $min = (float) ($band['min_kg'] ?? 0);
             $max = $band['max_kg'] ?? null;
-            if ($kg >= $min && ($max === null || $kg <= $max)) {
-                return isset($band[$key]) ? (int) $band[$key] : null;
+            if ($kg >= $min && ($max === null || $kg < (float) $max + 1)) {
+                $tablets = (int) ($band[$key] ?? 0);
+
+                return $tablets > 0 ? $tablets : null;
             }
         }
 
         return null;
     }
 
-    /** Add `$quantity` tablets to the patient's supply. The first dispense starts tracking. */
-    public function dispense(TreatmentPlan $plan, int $quantity, int $unitsPerDay, ?string $notes, User $by): MedicationDispensing
+    public static function suggestedTabletsPerDay(?Patient $patient, ?string $phase): ?int
     {
-        return DB::transaction(function () use ($plan, $quantity, $unitsPerDay, $notes, $by) {
+        return $patient?->weight_kg !== null ? self::tabletsPerDay((float) $patient->weight_kg, $phase) : null;
+    }
+
+    /**
+     * Dispense `$days` of tablets, dosed from the patient's weight band. The
+     * weight is saved on the patient record when it changed. The first
+     * dispense starts tracking; later ones are refills.
+     */
+    public function dispense(TreatmentPlan $plan, float $weightKg, int $days, ?string $notes, User $by): MedicationDispensing
+    {
+        $perDay = self::tabletsPerDay($weightKg, $plan->phase);
+        if ($perDay === null) {
+            throw ValidationException::withMessages([
+                'weight_kg' => "No weight band covers {$weightKg} kg. Add one in Settings → Protocols → Weight-band Dosing.",
+            ]);
+        }
+
+        return DB::transaction(function () use ($plan, $weightKg, $days, $perDay, $notes, $by) {
             $plan = TreatmentPlan::query()->lockForUpdate()->findOrFail($plan->id);
             $isRefill = $plan->hasTrackedSupply();
+
+            $patient = $plan->patient;
+            if ($patient && (float) $patient->weight_kg !== $weightKg) {
+                $patient->update(['weight_kg' => $weightKg]);
+            }
 
             if (! $isRefill) {
                 $plan->supply_started_on = now()->toDateString();
             }
-            $plan->units_per_day = $unitsPerDay;
+            $plan->units_per_day = $perDay;
             $plan->save();
+
+            $quantity = $perDay * $days;
 
             return MedicationDispensing::create([
                 'treatment_plan_id' => $plan->id,

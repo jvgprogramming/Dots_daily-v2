@@ -502,6 +502,7 @@ export interface PatientSupplyItem {
   patient_name: string;
   regimen: string | null;
   phase: string | null;
+  weight_kg: number | null;
   tracked: boolean;
   /** Tablets a day; before the first dispense, suggested from the weight band (null if unknown). */
   units_per_day: number | null;

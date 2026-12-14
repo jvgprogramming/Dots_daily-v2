@@ -114,7 +114,7 @@ export function ProtocolsSection({ form }: { form: GroupForm }) {
 
       <Card
         title="Weight-band Dosing (adult FDC)"
-        description="Tablets per day by body weight, shown as a dosing guide for clinicians."
+        description="Tablets per day by body weight. Sets how many tablets are dispensed on the Medication page (tablets per day × days of supply). A band runs up to just below the next whole kg, e.g. To 37 covers 37.9 kg."
         action={
           <Button
             variant="outline"
