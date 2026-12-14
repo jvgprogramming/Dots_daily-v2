@@ -27,6 +27,8 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'outcome_reason',
     'draft_reason',
     'notes',
+    'units_per_day',
+    'supply_started_on',
 ])]
 class TreatmentPlan extends Model
 {
@@ -55,9 +57,23 @@ class TreatmentPlan extends Model
             ->withTimestamps();
     }
 
+    /** FDC tablets handed to the patient, newest first. */
+    public function dispensings(): HasMany
+    {
+        return $this->hasMany(MedicationDispensing::class)->latest();
+    }
+
+    /** True once tablets have been dispensed to the patient on this plan. */
+    public function hasTrackedSupply(): bool
+    {
+        return $this->supply_started_on !== null;
+    }
+
     protected function casts(): array
     {
         return [
+            'units_per_day' => 'integer',
+            'supply_started_on' => 'date',
             'start_date' => 'date',
             'expected_end_date' => 'date',
             'actual_end_date' => 'date',

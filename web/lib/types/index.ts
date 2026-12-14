@@ -491,6 +491,49 @@ export interface MedicationInventorySummary {
 
 export type StockMovementType = "initial" | "restock" | "deduction" | "correction";
 
+// ── Patient medicine supply (dispensed from inventory) ──
+export type SupplyStatus = "untracked" | "sufficient" | "low" | "critical" | "out";
+
+/** One patient's 4-in-1 FDC tablet supply (keyed by their active treatment plan). */
+export interface PatientSupplyItem {
+  /** treatment plan id */
+  id: number;
+  patient_id: number;
+  patient_name: string;
+  regimen: string | null;
+  phase: string | null;
+  tracked: boolean;
+  /** Tablets a day; before the first dispense, suggested from the weight band (null if unknown). */
+  units_per_day: number | null;
+  total_dispensed: number;
+  units_taken: number;
+  remaining: number | null;
+  days_remaining: number | null;
+  run_out_date: string | null;
+  supply_status: SupplyStatus;
+  supply_started_on: string | null;
+  last_dispensed_at: string | null;
+}
+
+export interface PatientSupplySummary {
+  patients_on_treatment: number;
+  not_dispensed: number;
+  low: number;
+  critical: number;
+  out: number;
+  low_days: number;
+  critical_days: number;
+}
+
+export interface MedicationDispensing {
+  id: number;
+  type: "initial" | "refill";
+  quantity: number;
+  notes: string | null;
+  dispensed_by: string | null;
+  created_at: string;
+}
+
 export interface MedicationStockMovement {
   id: number;
   type: StockMovementType;

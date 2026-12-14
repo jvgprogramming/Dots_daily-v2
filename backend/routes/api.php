@@ -9,6 +9,7 @@ use App\Http\Controllers\API\Auth\ResetPasswordController;
 use App\Http\Controllers\API\DashboardController;
 use App\Http\Controllers\API\DoseVerificationController;
 use App\Http\Controllers\API\MedicationInventoryController;
+use App\Http\Controllers\API\PatientSupplyController;
 use App\Http\Controllers\API\MobileDoseLogController;
 use App\Http\Controllers\API\MobileSymptomController;
 use App\Http\Controllers\API\MobileVotController;
@@ -139,6 +140,13 @@ Route::prefix('v1')->group(function () {
             Route::put('{medication}', [MedicationInventoryController::class, 'update']);
             Route::get('{medication}/movements', [MedicationInventoryController::class, 'movements']);
             Route::delete('{medication}', [MedicationInventoryController::class, 'destroy']);
+        });
+
+        // Patient FDC tablet supply: dispense / refill, track what each patient has left
+        Route::prefix('patient-supplies')->middleware('role:admin,staff')->group(function () {
+            Route::get('/', [PatientSupplyController::class, 'index']);
+            Route::post('{plan}/dispense', [PatientSupplyController::class, 'dispense']);
+            Route::get('{plan}/dispensings', [PatientSupplyController::class, 'dispensings']);
         });
 
         // Patient Routes (Admin + Staff)

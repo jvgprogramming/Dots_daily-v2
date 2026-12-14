@@ -27,6 +27,12 @@ class DoseStockService
             return null;
         }
 
+        // Dispensed to the patient already: that stock left inventory at dispense
+        // time, and this dose comes out of the patient's own supply instead.
+        if ($log->treatmentPlanMedication?->treatmentPlan?->hasTrackedSupply()) {
+            return null;
+        }
+
         $medicationId = $log->treatmentPlanMedication?->medication_id;
         $medication = $medicationId ? Medication::query()->lockForUpdate()->find($medicationId) : null;
         if (! $medication || $medication->quantity <= 0) {

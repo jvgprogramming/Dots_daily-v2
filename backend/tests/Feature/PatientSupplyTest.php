@@ -1,0 +1,171 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Medication;
+use App\Models\MedicationLog;
+use App\Models\Patient;
+use App\Models\Setting;
+use App\Models\TreatmentPlan;
+use App\Models\TreatmentPlanMedication;
+use App\Models\User;
+use App\Support\AppSettings;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+/**
+ * FDC tablet supply per patient: one row per patient on active treatment,
+ * reduced only by days logged as taken.
+ */
+class PatientSupplyTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private ?User $adminUser = null;
+
+    public function test_each_patient_is_listed_once_however_many_drugs_the_plan_has(): void
+    {
+        [$plan] = $this->plan(drugs: 4);
+        Sanctum::actingAs($this->admin());
+
+        $items = $this->getJson('/api/v1/patient-supplies')->assertOk()->json('data.items');
+
+        $this->assertCount(1, $items);
+        $this->assertSame($plan->id, $items[0]['id']);
+        $this->assertSame('untracked', $items[0]['supply_status']);
+        // 60 kg → weight band 55–70 kg → 4 tablets a day
+        $this->assertSame(4, $items[0]['units_per_day']);
+    }
+
+    public function test_dispensing_starts_the_supply_without_touching_inventory(): void
+    {
+        [$plan, $medication] = $this->plan(drugs: 1, stock: 0);
+        Sanctum::actingAs($this->admin());
+
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['quantity' => 60, 'units_per_day' => 2])
+            ->assertCreated()
+            ->assertJsonPath('data.item.remaining', 60)
+            ->assertJsonPath('data.item.days_remaining', 30)
+            ->assertJsonPath('data.item.supply_status', 'sufficient');
+
+        $this->assertSame(0, $medication->fresh()->quantity);
+        $this->assertDatabaseHas('medication_dispensings', ['treatment_plan_id' => $plan->id, 'type' => 'initial', 'quantity' => 60]);
+    }
+
+    public function test_only_taken_days_reduce_the_supply_once_per_day(): void
+    {
+        [$plan] = $this->plan(drugs: 2);
+        Sanctum::actingAs($this->admin());
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['quantity' => 60, 'units_per_day' => 3])
+            ->assertCreated();
+
+        $pivots = $plan->treatmentPlanMedications;
+        foreach (['taken', 'late', 'missed', 'skipped'] as $i => $status) {
+            $this->log($pivots[0], now()->addDays($i)->toDateString(), $status);
+        }
+        // Second drug logged taken on the same day as the first: still one day.
+        $this->log($pivots[1], now()->toDateString(), 'taken');
+        // Before the supply started: not counted.
+        $this->log($pivots[0], now()->subDays(5)->toDateString(), 'taken');
+
+        $item = $this->getJson('/api/v1/patient-supplies')->json('data.items.0');
+
+        $this->assertSame(54, $item['remaining']); // 60 − 2 days × 3
+        $this->assertSame(18, $item['days_remaining']);
+    }
+
+    public function test_refill_adds_to_supply_and_low_status_is_flagged(): void
+    {
+        [$plan] = $this->plan(drugs: 1);
+        Sanctum::actingAs($this->admin());
+
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['quantity' => 6, 'units_per_day' => 1])
+            ->assertJsonPath('data.item.supply_status', 'low');
+
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['quantity' => 2, 'units_per_day' => 1])
+            ->assertJsonPath('data.item.remaining', 8)
+            ->assertJsonPath('data.item.supply_status', 'sufficient');
+
+        $this->assertDatabaseHas('medication_dispensings', ['treatment_plan_id' => $plan->id, 'type' => 'refill']);
+        $this->assertCount(2, $this->getJson("/api/v1/patient-supplies/{$plan->id}/dispensings")->json('data'));
+    }
+
+    public function test_quantity_must_be_positive(): void
+    {
+        [$plan] = $this->plan(drugs: 1);
+        Sanctum::actingAs($this->admin());
+
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['quantity' => 0, 'units_per_day' => 3])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('quantity');
+
+        $this->assertDatabaseCount('medication_dispensings', 0);
+    }
+
+    public function test_verifying_a_dose_from_dispensed_supply_does_not_deduct_inventory(): void
+    {
+        Setting::updateOrCreate(['group' => 'inventory', 'key' => 'auto_deduct_on_verify'], ['value' => '1']);
+        AppSettings::flush();
+
+        [$plan, $medication] = $this->plan(drugs: 1, stock: 100);
+        Sanctum::actingAs($this->admin());
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['quantity' => 30, 'units_per_day' => 3])->assertCreated();
+
+        $log = $this->log($plan->treatmentPlanMedications[0], now()->toDateString(), 'taken');
+        $this->postJson("/api/v1/medication-logs/{$log->id}/verify")->assertOk();
+
+        $this->assertSame(100, $medication->fresh()->quantity);
+    }
+
+    public function test_patients_cannot_reach_supply_endpoints(): void
+    {
+        [$plan] = $this->plan(drugs: 1);
+        Sanctum::actingAs(User::factory()->create(['role' => 'patient']));
+
+        $this->getJson('/api/v1/patient-supplies')->assertForbidden();
+        $this->postJson("/api/v1/patient-supplies/{$plan->id}/dispense", ['quantity' => 1, 'units_per_day' => 1])->assertForbidden();
+    }
+
+    private function admin(): User
+    {
+        return $this->adminUser ??= User::factory()->create(['role' => 'admin']);
+    }
+
+    private function log(TreatmentPlanMedication $pivot, string $date, string $status): MedicationLog
+    {
+        return MedicationLog::factory()->create([
+            'treatment_plan_medication_id' => $pivot->id,
+            'patient_id' => $pivot->treatmentPlan->patient_id,
+            'scheduled_date' => $date,
+            'status' => $status,
+            'observed_by' => null,
+        ]);
+    }
+
+    /** @return array{0: TreatmentPlan, 1: Medication} */
+    private function plan(int $drugs, int $stock = 10): array
+    {
+        $patient = Patient::factory()->forUser(User::factory()->create(['role' => 'patient']))->create([
+            'registered_by' => $this->admin()->id,
+            'weight_kg' => 60,
+        ]);
+        $plan = TreatmentPlan::factory()->create([
+            'patient_id' => $patient->id,
+            'assigned_by' => $this->admin()->id,
+            'status' => 'active',
+            'phase' => 'intensive',
+            'start_date' => now()->subDays(10)->toDateString(),
+            'expected_end_date' => now()->addMonths(5)->toDateString(),
+        ]);
+        $medication = Medication::factory()->create(['quantity' => $stock, 'expiry_date' => now()->addYear()]);
+        for ($i = 0; $i < $drugs; $i++) {
+            TreatmentPlanMedication::factory()->create([
+                'treatment_plan_id' => $plan->id,
+                'medication_id' => $i === 0 ? $medication->id : Medication::factory()->create()->id,
+            ]);
+        }
+
+        return [$plan->fresh('treatmentPlanMedications'), $medication];
+    }
+}

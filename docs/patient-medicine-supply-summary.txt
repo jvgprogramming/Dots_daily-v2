@@ -1,0 +1,63 @@
+PATIENT MEDICINE SUPPLY — SUMMARY OF NEW FEATURES
+DOTS Daily · Capiz Emmanuel Hospital TB DOTS Center
+Updated: December 14, 2026
+
+
+WHAT WAS ADDED
+==============
+
+1. Patient Medicine Supply page
+
+The Medication page now tracks how many medicine tablets each patient has at home. It no longer handles the hospital's medicine stockroom. Every patient on an active treatment plan appears once in a single table. The table shows the patient's name and ID, how many tablets they take a day, how many tablets they have left, how many days those tablets will last, the date they need a refill by, and a colored status label. Five summary cards at the top give the totals at a glance: patients on treatment, patients who haven't been given tablets yet, patients with low supply, patients in critical supply, and patients who have run out. Staff can search by patient name or ID and filter the table by status. If a patient record has no name, the page shows the name on the patient's app account instead, the same way the Monitoring and Reports pages do.
+
+2. One 4-in-1 tablet per patient
+
+The hospital gives TB patients a single 4-in-1 combination tablet (FDC), so the system no longer lists the four TB drugs separately. Each patient has one tablet count for their whole treatment plan. Before the first hand-out, the system suggests how many tablets a day the patient should take, based on their body weight and the weight bands in Settings. For example, a 60 kg patient is suggested 4 tablets a day. Staff can change this number when they hand out tablets. If a patient has no weight on file, no suggestion is shown and staff type the number in.
+
+3. Dispensing and refilling tablets
+
+Staff hand out tablets with the "Dispense" button on the patient's row. They enter how many tablets they are giving, how many the patient takes a day, and an optional note. The first hand-out starts tracking the patient's supply. Every later one is a refill that adds to what the patient already has, and the button then reads "Refill". Before saving, the form shows roughly how many days the tablets will last. Each hand-out is saved with who gave it and when, and is also written to the system's activity (audit) log. Only admin and staff accounts can dispense; patients cannot reach these screens. Handing out tablets does not change the old stockroom count, because stock is no longer tracked.
+
+4. Automatic remaining-tablet count
+
+Staff never type in how many tablets a patient has left; the system works it out itself. It starts from the total tablets handed out. For every day the patient logged their dose as taken (or taken late), it subtracts that day's tablets. Missed or skipped days are not subtracted, because the patient still has those tablets. A day only counts once, even if the dose was logged more than once that day. Doses logged before the first hand-out don't count. Because the number is recalculated every time the page loads, it updates as soon as a staff member corrects a dose log, for example changing "taken" to "missed".
+
+5. Refill alerts and status labels
+
+Each patient gets a status label based on how many days of tablets are left. "Sufficient" means more than 7 days, "Low supply" means 7 days or fewer, "Critical" means 3 days or fewer, and "Out of medicine" means no tablets left. Patients who haven't received tablets yet are labeled "Not dispensed". The "Refill By" column is today's date plus the days left, so staff can plan the next hand-out before the patient runs out. The 7-day and 3-day limits are built-in defaults. The code can read them from Settings, but they don't appear on the Settings page yet.
+
+6. Dispensing history
+
+Once a patient has received tablets, a small history icon appears on their row. It opens a list of every hand-out for that patient, newest first. Each entry shows whether it was the first hand-out or a refill, how many tablets were given, the date and time, who gave them, and any note. This lets staff and supervisors check a patient's supply record at any time.
+
+7. Protection against double-counting stock
+
+The system has an older setting, "Deduct stock when a dose is verified", that subtracts a dose from the stockroom each time a nurse verifies it. For patients whose tablets were handed out through the new feature, that subtraction is now skipped. Those tablets already left the hospital at dispensing time, so counting them again would make the numbers wrong.
+
+8. Database changes
+
+The changes to the database are small and only add things; no existing data was changed or deleted. Each treatment plan gained two fields: how many tablets a day the patient takes, and the date their supply tracking started. A new table, "medication_dispensings", stores every hand-out and refill. Seven automated tests check the main rules: one row per patient, missed days not counted, each day counted once, refills adding up, low-supply warnings, no double stock deduction, and patients being blocked from these screens.
+
+
+PROBLEMS FOUND IN THE SYSTEM
+============================
+
+1. The Dashboard still shows an old "Medicine Inventory" card. It counts medicines and stockroom units, and warns about low stock and expiry. Since the inventory screen was removed, nobody can update those numbers from the web app, so the card will show old or misleading information. It should be removed, or replaced with patient supply numbers such as low supply and out of medicine.
+
+2. Settings still has a "Medication Inventory" section: default reorder level, near-expiry window, deduct stock on verify, and expiry alerts. These controls now do nothing useful, because there is no inventory screen to go with them. They may confuse staff.
+
+3. A dose whose video or photo proof was rejected still uses up tablets. The Monitoring and Reports pages treat such a dose as unverified. The supply count still subtracts it, as long as the patient marked it taken. The two screens can therefore disagree. The supply count should probably skip doses whose proof was rejected.
+
+4. There is no way to undo or correct a hand-out. If a staff member types 600 instead of 60, the extra tablets stay on the patient's record. The only workaround is editing the database directly. An "undo" or "correct" action, with a required reason, should be added.
+
+5. Most patients have no body weight recorded (6 of 7 in the current data), so the system cannot suggest their tablets per day. Staff must type the dose by hand, which risks mistakes. Weight should be filled in during registration.
+
+6. The "Refill By" date assumes the patient takes their tablets every day from today. If the patient misses days, the tablets last longer than the date shows. That is the safe direction (an early warning), but the date is an estimate.
+
+7. When a treatment plan ends or is marked completed, the patient disappears from the supply table. Any tablets they still have at home are no longer shown. Their dispensing history is still saved in the database.
+
+8. The patient mobile app does not show how many tablets the patient has left. Only staff can see the supply on the web.
+
+9. The old inventory parts of the server are still there but unused: the medicine inventory endpoints and the stock movement records. Nothing broke when the web screen was removed. They could be deleted later in a cleanup.
+
+10. A code-style check (lint) flags how the Medication page loads its data. The old page had the same warning. It doesn't affect how the page works.
